@@ -27,12 +27,14 @@ metalrate/
 │                MetalValueRequest, MetalValueResponse,
 │                MetalRatePageResponse
 ├── entity/      MetalRate                          JPA entity -> metal_rates table
-├── enums/       MetalType, Purity                  Purity knows which metal it belongs to
 ├── exception/   MetalRateRequestExceptionHandler   ApiError for bad query parameters (this controller only)
 ├── mapper/      MetalRateMapper
 ├── repository/  MetalRateRepository
 └── service/     MetalRateService                   Business rules + public API for other modules
+                 PurityRules                        Which metal each purity belongs to
 ```
+
+`MetalType` and `Purity` are the Product module's enums (`product.enums`); this module keeps no copies of its own.
 
 Errors use the shared `common.exception` classes and the `common.response.ApiError` shape that is already on `main`.
 
@@ -173,12 +175,12 @@ MetalValueResponse value = metalRateService.calculateMetalValue(
 ```
 
 - **Order / Billing:** store `rate.id()` and `rate.ratePerGram()` on the order item or invoice as a pricing snapshot. Later rate changes then don't affect history.
-- **Product:** the Product module has its own `MetalType` / `Purity` enums with the **same constant names**. Convert by name:
+- **Product:** this module uses the Product module's `MetalType` / `Purity` enums, so a product's values are passed straight in with no conversion:
   ```java
-  Purity purity = Purity.valueOf(product.getPurity().name());
-  MetalType metal = MetalType.valueOf(product.getMetalType().name());
+  MetalValueResponse value = metalRateService.calculateMetalValue(
+          product.getMetalType(), product.getPurity(), product.getNetWeight(), orderTime);
   ```
-  Once Product is merged to `main`, the team can agree on a single shared enum (for example under `common/`) in a follow-up PR.
+  Adding a purity to `product.enums.Purity` fails compilation in `PurityRules` until its metal is set there.
 
 ## 7. Running and testing
 
@@ -198,7 +200,7 @@ Coverage:
 |---|---|
 | `MetalRateServiceTest` | Default effective time, audit user, purity rules, back-dating, duplicates, current/applicable lookups, metal value rounding, history paging, deleting scheduled vs active rates |
 | `MetalRateControllerTest` | Status codes, `Location` header, validation `fieldErrors`, invalid enums and missing parameters, 404/409 mapping |
-| `PurityTest` | Purity ↔ metal mapping, constant names match the Product module |
+| `PurityRulesTest` | Purity ↔ metal mapping; every Product purity has a metal |
 
 > `JewelleryShopManagementSystemApplicationTests.contextLoads` on `main` needs a configured MySQL datasource, so running `./mvnw test` without filters fails until the database properties are set up. This is unrelated to this module.
 
@@ -206,7 +208,7 @@ To run the app locally, set the datasource in an **untracked** local config or a
 
 ## 8. Why this branch merges cleanly
 
-This branch **only adds new files**, plus two audit enum values:
+This branch **only adds new files**, plus two audit enum values. It reuses the Product module's `MetalType` / `Purity` enums rather than keeping its own copies:
 
 - `src/main/java/com/myhourly/jewellery/metalrate/**`
 - `src/test/java/com/myhourly/jewellery/metalrate/**`
@@ -283,7 +285,6 @@ git branch -d feature/gold-rate-management
 
 ## 10. Open items to confirm with the team
 
-- Single shared `MetalType` / `Purity` enum: the Product module (now on `main`) has its own copies in `product.enums`, which lack `SILVER_999` and the purity-to-metal mapping. Pricing code bridging the two must convert by name until they are unified.
 - Whether Sales Staff should also be allowed to record rates (currently ADMIN only).
 - Whether purity conversion (for example pricing 22K from a 24K base rate) is needed, or whether a separate rate is always recorded per purity (current behaviour).
 - Multi-currency support (currently fixed to INR).

@@ -2,8 +2,8 @@
 package com.myhourly.jewellery.metalrate.repository;
 
 import com.myhourly.jewellery.metalrate.entity.MetalRate;
-import com.myhourly.jewellery.metalrate.enums.MetalType;
-import com.myhourly.jewellery.metalrate.enums.Purity;
+import com.myhourly.jewellery.product.enums.MetalType;
+import com.myhourly.jewellery.product.enums.Purity;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;

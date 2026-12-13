@@ -12,8 +12,8 @@ import com.myhourly.jewellery.metalrate.dto.MetalRateResponse;
 import com.myhourly.jewellery.metalrate.dto.MetalValueRequest;
 import com.myhourly.jewellery.metalrate.dto.MetalValueResponse;
 import com.myhourly.jewellery.metalrate.entity.MetalRate;
-import com.myhourly.jewellery.metalrate.enums.MetalType;
-import com.myhourly.jewellery.metalrate.enums.Purity;
+import com.myhourly.jewellery.product.enums.MetalType;
+import com.myhourly.jewellery.product.enums.Purity;
 import com.myhourly.jewellery.metalrate.mapper.MetalRateMapper;
 import com.myhourly.jewellery.metalrate.repository.MetalRateRepository;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -114,7 +114,7 @@ public class MetalRateService {
         return Arrays.stream(Purity.values())
                 .map(purity -> repository
                         .findFirstByMetalTypeAndPurityAndEffectiveFromLessThanEqualOrderByEffectiveFromDescIdDesc(
-                                purity.getMetalType(), purity, now))
+                                PurityRules.metalOf(purity), purity, now))
                 .flatMap(Optional::stream)
                 .map(mapper::toResponse)
                 .toList();
@@ -210,7 +210,7 @@ public class MetalRateService {
     }
 
     private void validatePurity(MetalType metalType, Purity purity) {
-        if (!purity.belongsTo(metalType)) {
+        if (!PurityRules.belongsTo(purity, metalType)) {
             throw new BusinessValidationException(
                     "Purity " + purity + " is not valid for metal " + metalType);
         }

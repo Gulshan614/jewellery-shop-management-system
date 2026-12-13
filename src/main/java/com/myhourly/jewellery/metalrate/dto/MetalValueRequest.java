@@ -1,7 +1,7 @@
 package com.myhourly.jewellery.metalrate.dto;
 
-import com.myhourly.jewellery.metalrate.enums.MetalType;
-import com.myhourly.jewellery.metalrate.enums.Purity;
+import com.myhourly.jewellery.product.enums.MetalType;
+import com.myhourly.jewellery.product.enums.Purity;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.NotNull;
