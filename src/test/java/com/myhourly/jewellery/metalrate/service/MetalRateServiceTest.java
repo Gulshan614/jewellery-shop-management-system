@@ -1,5 +1,7 @@
 package com.myhourly.jewellery.metalrate.service;
 
+import com.myhourly.jewellery.audit.enums.AuditAction;
+import com.myhourly.jewellery.audit.service.AuditService;
 import com.myhourly.jewellery.common.exception.BusinessValidationException;
 import com.myhourly.jewellery.common.exception.DuplicateResourceException;
 import com.myhourly.jewellery.common.exception.ResourceNotFoundException;
@@ -49,12 +51,15 @@ class MetalRateServiceTest {
     @Mock
     private MetalRateRepository repository;
 
+    @Mock
+    private AuditService auditService;
+
     private MetalRateService service;
 
     @BeforeEach
     void setUp() {
         Clock clock = Clock.fixed(NOW.toInstant(ZoneOffset.UTC), ZoneOffset.UTC);
-        service = new MetalRateService(repository, new MetalRateMapper(), clock);
+        service = new MetalRateService(repository, new MetalRateMapper(), auditService, clock);
     }
 
     @AfterEach
@@ -84,6 +89,8 @@ class MetalRateServiceTest {
         assertThat(response.createdAt()).isEqualTo(NOW);
         assertThat(response.currency()).isEqualTo("INR");
         assertThat(response.remarks()).isEqualTo("Morning rate");
+        verify(auditService).log(eq(AuditAction.METAL_RATE_CREATED), eq(MetalRateService.AUDIT_TARGET_TYPE),
+                eq(1L), any(String.class));
     }
 
     @Test
@@ -270,6 +277,8 @@ class MetalRateServiceTest {
         service.deleteScheduledRate(3L);
 
         verify(repository).delete(future);
+        verify(auditService).log(eq(AuditAction.METAL_RATE_DELETED), eq(MetalRateService.AUDIT_TARGET_TYPE),
+                eq(3L), any(String.class));
     }
 
     @Test
@@ -280,6 +289,7 @@ class MetalRateServiceTest {
         assertThatThrownBy(() -> service.deleteScheduledRate(4L))
                 .isInstanceOf(BusinessValidationException.class);
         verify(repository, never()).delete(any());
+        verify(auditService, never()).log(any(), any(), any(), any());
     }
 
     @Test

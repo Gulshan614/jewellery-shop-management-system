@@ -1,6 +1,8 @@
 
 package com.myhourly.jewellery.metalrate.service;
 
+import com.myhourly.jewellery.audit.enums.AuditAction;
+import com.myhourly.jewellery.audit.service.AuditService;
 import com.myhourly.jewellery.common.exception.BusinessValidationException;
 import com.myhourly.jewellery.common.exception.DuplicateResourceException;
 import com.myhourly.jewellery.common.exception.ResourceNotFoundException;
@@ -42,18 +44,22 @@ public class MetalRateService {
     public static final Duration BACKDATE_TOLERANCE = Duration.ofMinutes(5);
     public static final String SYSTEM_USER = "system";
 
+    public static final String AUDIT_TARGET_TYPE = "METAL_RATE";
+
     private final MetalRateRepository repository;
     private final MetalRateMapper mapper;
+    private final AuditService auditService;
     private final Clock clock;
 
     @Autowired
-    public MetalRateService(MetalRateRepository repository, MetalRateMapper mapper) {
-        this(repository, mapper, Clock.systemDefaultZone());
+    public MetalRateService(MetalRateRepository repository, MetalRateMapper mapper, AuditService auditService) {
+        this(repository, mapper, auditService, Clock.systemDefaultZone());
     }
 
-    MetalRateService(MetalRateRepository repository, MetalRateMapper mapper, Clock clock) {
+    MetalRateService(MetalRateRepository repository, MetalRateMapper mapper, AuditService auditService, Clock clock) {
         this.repository = repository;
         this.mapper = mapper;
+        this.auditService = auditService;
         this.clock = clock;
     }
 
@@ -84,7 +90,11 @@ public class MetalRateService {
         rate.setCreatedBy(currentUser());
         rate.setCreatedAt(now);
 
-        return mapper.toResponse(repository.save(rate));
+        MetalRate saved = repository.save(rate);
+        auditService.log(AuditAction.METAL_RATE_CREATED, AUDIT_TARGET_TYPE, saved.getId(),
+                saved.getMetalType() + " " + saved.getPurity() + " @ " + saved.getRatePerGram()
+                        + " " + saved.getCurrency() + "/g effective " + saved.getEffectiveFrom());
+        return mapper.toResponse(saved);
     }
 
     public MetalRateResponse getById(Long id) {
@@ -175,6 +185,9 @@ public class MetalRateService {
                     "Only rates scheduled for the future can be deleted; record a new rate to correct an active one");
         }
         repository.delete(rate);
+        auditService.log(AuditAction.METAL_RATE_DELETED, AUDIT_TARGET_TYPE, rate.getId(),
+                "Cancelled scheduled " + rate.getMetalType() + " " + rate.getPurity()
+                        + " rate effective " + rate.getEffectiveFrom());
     }
 
     private MetalRate findApplicable(MetalType metalType, Purity purity, LocalDateTime at) {

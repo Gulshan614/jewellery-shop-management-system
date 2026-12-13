@@ -79,7 +79,9 @@ Base path: `/api/metal-rates`
 | POST | `/api/metal-rates/metal-value` | Authenticated | Metal value for a given weight |
 | DELETE | `/api/metal-rates/{id}` | ADMIN | Cancel a rate scheduled for the future |
 
-Role checks use `@PreAuthorize("hasRole('ADMIN')")`. These take effect once the Authentication module (which has `@EnableMethodSecurity`) is merged; no changes to this module are needed then.
+Role checks use `@PreAuthorize("hasRole('ADMIN')")`, enforced by the JWT `SecurityConfig` in the `security` module (`@EnableMethodSecurity`). Every endpoint requires a valid `Authorization: Bearer <jwt>` token from `POST /api/auth/login`; this module defines no security configuration of its own.
+
+Creating a rate and cancelling a scheduled rate are written to the shared audit log (`AuditAction.METAL_RATE_CREATED` / `METAL_RATE_DELETED`, target type `METAL_RATE`), visible to admins via the audit log API.
 
 ### Examples
 
@@ -155,7 +157,7 @@ Add `"at": "2026-11-05T12:00:00"` to price against the rate that applied at that
 | Status | When |
 |---|---|
 | 400 | Validation failure, purity/metal mismatch, back-dated rate, bad query parameter, deleting an active rate |
-| 401 / 403 | Not logged in / not an ADMIN (once the Authentication module is merged) |
+| 401 / 403 | Missing or invalid JWT / not an ADMIN |
 | 404 | Rate id not found, or no rate effective at the requested time |
 | 409 | Duplicate rate for the same metal, purity and `effectiveFrom` |
 
@@ -204,13 +206,14 @@ To run the app locally, set the datasource in an **untracked** local config or a
 
 ## 8. Why this branch merges cleanly
 
-This branch **only adds new files**:
+This branch **only adds new files**, plus two audit enum values:
 
 - `src/main/java/com/myhourly/jewellery/metalrate/**`
 - `src/test/java/com/myhourly/jewellery/metalrate/**`
 - `docs/GOLD_RATE_MANAGEMENT.md`
+- `audit/enums/AuditAction.java`: adds `METAL_RATE_CREATED` and `METAL_RATE_DELETED`
 
-It does **not** modify `pom.xml`, `application.properties`, the root `README.md`, any `SecurityConfig`, the shared `common` package or the existing test class. Those are the files other branches are changing. It also doesn't import any class from another unmerged module, so it compiles whatever order the PRs are merged in.
+It does **not** modify `pom.xml`, `application.properties`, the root `README.md`, any `SecurityConfig`, the shared `common` package or the existing test class. It reuses `main`'s shared exceptions (`common.exception`), `ApiError`, JWT security and `AuditService`.
 
 Keep it that way: if a later change really needs a shared file (for example a new dependency in `pom.xml`), make it a separate small PR, or coordinate with the team first.
 
@@ -280,7 +283,7 @@ git branch -d feature/gold-rate-management
 
 ## 10. Open items to confirm with the team
 
-- Single shared `MetalType` / `Purity` enum once the Product module is on `main`.
+- Single shared `MetalType` / `Purity` enum: the Product module (now on `main`) has its own copies in `product.enums`, which lack `SILVER_999` and the purity-to-metal mapping. Pricing code bridging the two must convert by name until they are unified.
 - Whether Sales Staff should also be allowed to record rates (currently ADMIN only).
 - Whether purity conversion (for example pricing 22K from a 24K base rate) is needed, or whether a separate rate is always recorded per purity (current behaviour).
 - Multi-currency support (currently fixed to INR).
