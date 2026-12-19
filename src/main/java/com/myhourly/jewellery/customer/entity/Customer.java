@@ -9,6 +9,7 @@ import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.PrePersist;
 import jakarta.persistence.Table;
+import jakarta.persistence.UniqueConstraint;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
@@ -18,7 +19,13 @@ import lombok.Getter;
 import lombok.Setter;
 
 @Entity
-@Table(name = "customers")
+@Table(
+        name = "customers",
+        uniqueConstraints = {
+                @UniqueConstraint(name = "uk_customers_phone", columnNames = "phone"),
+                @UniqueConstraint(name = "uk_customers_email", columnNames = "email")
+        }
+)
 @Getter
 @Setter
 public class Customer {
@@ -45,6 +52,7 @@ public class Customer {
             message = "Please enter a valid email address"
     )
     @Size(max = 150, message = "Email must not exceed 150 characters")
+    @Column(nullable = false, length = 150)
     private String email;
 
     @NotBlank(message = "Customer address is required")

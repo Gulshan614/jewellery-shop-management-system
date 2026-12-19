@@ -36,7 +36,8 @@ public class CustomerService {
                     "Customer with this phone number already exists.");
         }
 
-        if (customerRepository.existsByEmailIgnoreCase(request.getEmail())) {
+        if (customerRepository.existsByEmailIgnoreCase(
+                CustomerMapper.normalizeEmail(request.getEmail()))) {
             throw new DuplicateResourceException(
                     "Customer with this email address already exists.");
         }
@@ -86,7 +87,7 @@ public class CustomerService {
         }
 
         if (customerRepository.existsByEmailIgnoreCaseAndIdNot(
-                request.getEmail(), id)) {
+                CustomerMapper.normalizeEmail(request.getEmail()), id)) {
             throw new DuplicateResourceException(
                     "Customer with this email address already exists.");
         }
