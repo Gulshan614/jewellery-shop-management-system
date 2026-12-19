@@ -73,9 +73,23 @@ class OrderFlowIntegrationTest {
         SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(
                 ADMIN, null, List.of(new SimpleGrantedAuthority("ROLE_ADMIN"))));
 
-        // The customers table belongs to the customer module, which is not on main yet.
-        jdbc.execute("CREATE TABLE IF NOT EXISTS customers (id BIGINT PRIMARY KEY, active BOOLEAN NOT NULL)");
-        jdbc.update("MERGE INTO customers (id, active) KEY (id) VALUES (1, TRUE), (2, FALSE)");
+        // The customers table belongs to the customer module. When that module is present, Hibernate
+        // creates the table; otherwise create one with the same required columns so the rows below fit both.
+        jdbc.execute("""
+                CREATE TABLE IF NOT EXISTS customers (
+                    id BIGINT PRIMARY KEY,
+                    name VARCHAR(100) NOT NULL,
+                    phone VARCHAR(10) NOT NULL,
+                    email VARCHAR(150) NOT NULL,
+                    address VARCHAR(255) NOT NULL,
+                    active BOOLEAN NOT NULL,
+                    created_at TIMESTAMP NOT NULL)
+                """);
+        jdbc.update("""
+                MERGE INTO customers (id, name, phone, email, address, active, created_at) KEY (id) VALUES
+                    (1, 'Active Customer', '9000000001', 'active@order.test', 'Test address', TRUE, CURRENT_TIMESTAMP),
+                    (2, 'Inactive Customer', '9000000002', 'inactive@order.test', 'Test address', FALSE, CURRENT_TIMESTAMP)
+                """);
 
         if (metalRateRepository.count() == 0) {
             MetalRate rate = new MetalRate();
