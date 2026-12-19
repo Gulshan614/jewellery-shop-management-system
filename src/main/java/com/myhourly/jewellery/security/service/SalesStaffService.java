@@ -61,7 +61,6 @@ public class SalesStaffService {
                 Role.SALES_STAFF
         );
         User savedStaff = userRepository.save(staff);
-
         auditService.log(
                 AuditAction.SALES_STAFF_CREATED,
                 "SALES_STAFF",
