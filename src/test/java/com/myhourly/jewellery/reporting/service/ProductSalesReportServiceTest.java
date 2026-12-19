@@ -48,7 +48,7 @@ class ProductSalesReportServiceTest {
     void setUp() {
         lenient().when(clock.today()).thenReturn(TODAY);
         ReportingProperties properties = new ReportingProperties(
-                List.of("CONFIRMED", "COMPLETED"), "CANCELLED", "REFUNDED", 366, 10, 100, ZoneId.of("Asia/Kolkata"));
+                List.of("CONFIRMED", "IN_PROGRESS", "READY_FOR_BILLING", "COMPLETED", "DELIVERED"), "CANCELLED", "REFUNDED", 366, 10, 100, ZoneId.of("Asia/Kolkata"));
         service = new ProductSalesReportService(
                 repository, new ReportRequestValidator(properties, clock), new ReportMapper());
     }

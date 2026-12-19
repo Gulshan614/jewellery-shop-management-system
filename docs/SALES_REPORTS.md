@@ -21,7 +21,7 @@ Runtime dependency: the sales reports query `orders` / `order_items` (Order modu
 
 | Rule | Definition | Where to change it |
 |---|---|---|
-| Sale | `orders.order_status` in `reporting.sale-order-statuses` (default `CONFIRMED,COMPLETED`). PENDING is ignored. | `application.properties` |
+| Sale | `orders.order_status` in `reporting.sale-order-statuses` (default `CONFIRMED,IN_PROGRESS,READY_FOR_BILLING,COMPLETED,DELIVERED`: every order from confirmation onwards, the point where inventory deducts stock). PENDING and REJECTED are ignored. | `application.properties` |
 | Cancelled | `order_status = reporting.cancelled-order-status` (default `CANCELLED`). Counted, never added to amounts. | `application.properties` |
 | Refund | A sale whose `payment_status = reporting.refunded-payment-status` (default `REFUNDED`). `netAmount = totalAmount − refundedAmount`. Excluded from product sales. | `application.properties` |
 | Day | `orders.created_at` in `[date 00:00, date+1 00:00)`. `created_at` is a server-local `LocalDateTime`, so the server must run in the same zone as `reporting.zone`. | `ReportPeriod` |

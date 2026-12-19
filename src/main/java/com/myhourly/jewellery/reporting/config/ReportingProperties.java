@@ -8,7 +8,8 @@ import java.util.List;
 
 @ConfigurationProperties(prefix = "reporting")
 public record ReportingProperties(
-        @DefaultValue({"CONFIRMED", "COMPLETED"}) List<String> saleOrderStatuses,
+        @DefaultValue({"CONFIRMED", "IN_PROGRESS", "READY_FOR_BILLING", "COMPLETED", "DELIVERED"})
+        List<String> saleOrderStatuses,
         @DefaultValue("CANCELLED") String cancelledOrderStatus,
         @DefaultValue("REFUNDED") String refundedPaymentStatus,
         @DefaultValue("366") int maxRangeDays,

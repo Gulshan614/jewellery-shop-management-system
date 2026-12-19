@@ -10,6 +10,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabase;
 import org.springframework.boot.jdbc.test.autoconfigure.JdbcTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.jdbc.Sql;
 
@@ -34,6 +35,9 @@ class JdbcSalesReportRepositoryTest {
 
     @Autowired
     private JdbcSalesReportRepository repository;
+
+    @Autowired
+    private JdbcTemplate jdbc;
 
     @Test
     void dailyFiguresCountSalesRefundsAndCancellationsWithinTheDay() {
@@ -139,6 +143,35 @@ class JdbcSalesReportRepositoryTest {
         assertThat(rows).extracting(ProductSalesFigures::productId).containsExactly(104L, 101L, 999L, 102L, 103L);
         assertThat(rows.getFirst().revenue()).isEqualByComparingTo("12221.00");
         assertThat(rows.getFirst().quantitySold()).isEqualTo(2);
+    }
+
+    @Test
+    void everyOrderFromConfirmationOnwardsCountsAsASale() {
+        LocalDate day = LocalDate.of(2026, 3, 20);
+        String[] statuses = {"PENDING", "CONFIRMED", "IN_PROGRESS", "READY_FOR_BILLING", "COMPLETED", "DELIVERED",
+                "CANCELLED", "REJECTED"};
+        for (int i = 0; i < statuses.length; i++) {
+            long orderId = 100 + i;
+            jdbc.update("""
+                    INSERT INTO orders (id, order_number, customer_id, order_status, payment_status, subtotal_amount,
+                                        discount_amount, tax_amount, total_amount, created_by, created_at)
+                    VALUES (?, ?, 1, ?, 'PAID', 100.00, 0.00, 3.00, 103.00, 'staff', TIMESTAMP '2026-03-20 10:00:00')
+                    """, orderId, "ORD-S" + i, statuses[i]);
+            jdbc.update("""
+                    INSERT INTO order_items (id, order_id, product_id, quantity, net_weight, line_total)
+                    VALUES (?, ?, 101, 1, 3.500, 100.00)
+                    """, orderId, orderId);
+        }
+
+        SalesFigures figures = repository.findDailySalesFigures(ReportPeriod.ofDay(day)).getFirst().figures();
+        assertThat(figures.orderCount()).isEqualTo(5);
+        assertThat(figures.totalAmount()).isEqualByComparingTo("515.00");
+        assertThat(figures.cancelledCount()).isEqualTo(1);
+
+        List<ProductSalesFigures> products = repository.findTopProductSales(ReportPeriod.ofDay(day), 10);
+        assertThat(products).hasSize(1);
+        assertThat(products.getFirst().quantitySold()).isEqualTo(5);
+        assertThat(products.getFirst().revenue()).isEqualByComparingTo("500.00");
     }
 
     @Test
