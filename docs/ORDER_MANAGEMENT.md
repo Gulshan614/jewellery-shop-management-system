@@ -57,23 +57,34 @@ Payment: `UNPAID -> PARTIALLY_PAID -> PAID -> REFUNDED` (also `UNPAID -> PAID`, 
 A cancelled or rejected order can only be moved to `REFUNDED`. Any other move returns 400.
 Orders use optimistic locking; if two people change the same order at once, the second gets 409.
 
-## Inventory integration (Kafka)
+## Inventory integration
 
-After the database commit, the order module sends to topic `order-events` (`order.kafka.events-topic`),
-keyed by order number, in the format the inventory module consumes:
+Stock moves **inside the same database transaction as the status change**: `OrderService` calls
+`InventoryService.processOrderEvent` directly, which uses inventory's atomic deduct/restore.
+
+- `PENDING -> CONFIRMED` deducts stock. If any item no longer has enough stock (for example another
+  order was confirmed first), the confirm is rolled back: 409, the order stays `PENDING`, no stock moves.
+- `CONFIRMED / IN_PROGRESS / READY_FOR_BILLING -> CANCELLED` restores exactly what was deducted.
+- Cancelling a `PENDING` order moves nothing (no stock was taken).
+
+So two orders can never be confirmed against the same pieces.
+
+### Kafka
+
+After the commit, the same event is also sent to topic `order-events` (`order.kafka.events-topic`),
+keyed by order number, for other listeners:
 
 ```json
 {"event_id":"<uuid>","event_type":"OrderConfirmed","order_id":"ORD-20261218-7KQ2M9XA",
  "occurred_at":"2026-12-18T05:00:00Z","items":[{"product_id":10,"quantity":2}]}
 ```
 
-- `PENDING -> CONFIRMED` sends **OrderConfirmed**: inventory deducts stock.
-- `CONFIRMED / IN_PROGRESS / READY_FOR_BILLING -> CANCELLED` sends **OrderCancelled**: inventory restores it.
-- Cancelling a `PENDING` order sends nothing (no stock was taken).
+- **OrderConfirmed** on confirm, **OrderCancelled** on cancelling an order that held stock; nothing otherwise.
+- Inventory's own listener on this topic sees the `event_id` is already processed and skips it, so stock
+  is never moved twice.
+- If the app stops between the commit and the Kafka send, only the notification is lost; stock is already correct.
 
-Stock is checked when the order is created and again when it is confirmed. The real, atomic deduction
-happens in inventory. Known limit: if the app stops between the commit and the Kafka send, the event is lost
-(same as inventory's own events). A transactional outbox would close this gap.
+Stock is also checked when the order is created, so staff hear early if an item is short.
 
 ## Dependencies on other modules
 

@@ -6,6 +6,8 @@ import com.myhourly.jewellery.common.exception.BusinessValidationException;
 import com.myhourly.jewellery.common.exception.InsufficientStockException;
 import com.myhourly.jewellery.common.exception.ResourceNotFoundException;
 import com.myhourly.jewellery.common.response.PageResponse;
+import com.myhourly.jewellery.inventory.event.OrderEvent;
+import com.myhourly.jewellery.inventory.event.OrderItemPayload;
 import com.myhourly.jewellery.inventory.service.InventoryService;
 import com.myhourly.jewellery.metalrate.dto.MetalValueResponse;
 import com.myhourly.jewellery.metalrate.service.MetalRateService;
@@ -211,18 +213,24 @@ public class OrderService {
             throw new BusinessValidationException(
                     "Order " + order.getOrderNumber() + " cannot move from " + current + " to " + newStatus);
         }
-        if (newStatus == OrderStatus.CONFIRMED) {
-            // A hint only: inventory does the real, atomic deduction when it receives OrderConfirmed.
-            order.getItems().forEach(item -> requireStock(item.getProductId(), item.getQuantity()));
-        }
-
         order.changeStatus(newStatus, currentUser(), now());
         Order saved = orderRepository.saveAndFlush(order);
 
+        OrderStockEvent stockEvent = null;
         if (newStatus == OrderStatus.CONFIRMED) {
-            eventPublisher.publishEvent(OrderStockEvent.confirmed(saved, clock.instant()));
+            stockEvent = OrderStockEvent.confirmed(saved, clock.instant());
         } else if (newStatus == OrderStatus.CANCELLED && current.holdsStock()) {
-            eventPublisher.publishEvent(OrderStockEvent.cancelled(saved, clock.instant()));
+            stockEvent = OrderStockEvent.cancelled(saved, clock.instant());
+        }
+        if (stockEvent != null) {
+            // Move the stock now, inside this transaction, with inventory's atomic deduct/restore.
+            // If inventory refuses (e.g. another order took the last pieces), the status change rolls
+            // back with it: the caller gets 409 and the order keeps its old status. Two orders can
+            // therefore never be confirmed against the same stock.
+            inventoryService.processOrderEvent(toInventoryEvent(stockEvent));
+            // Still published to Kafka after commit for other listeners. Inventory's own listener
+            // skips it because this event_id is already recorded as processed.
+            eventPublisher.publishEvent(stockEvent);
         }
         auditService.log(AuditAction.ORDER_STATUS_CHANGED, AUDIT_TARGET_TYPE, saved.getId(),
                 saved.getOrderNumber() + " " + current + " -> " + newStatus);
@@ -276,6 +284,13 @@ public class OrderService {
         if (!active) {
             throw new BusinessValidationException("Customer " + customerId + " is inactive and cannot place orders");
         }
+    }
+
+    private static OrderEvent toInventoryEvent(OrderStockEvent event) {
+        return new OrderEvent(event.eventId(), event.eventType(), event.orderId(),
+                event.items().stream()
+                        .map(item -> new OrderItemPayload(item.productId(), item.quantity()))
+                        .toList());
     }
 
     private void requireStock(Long productId, int quantity) {

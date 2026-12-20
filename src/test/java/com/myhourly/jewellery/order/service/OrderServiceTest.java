@@ -5,6 +5,7 @@ import com.myhourly.jewellery.audit.service.AuditService;
 import com.myhourly.jewellery.common.exception.BusinessValidationException;
 import com.myhourly.jewellery.common.exception.InsufficientStockException;
 import com.myhourly.jewellery.common.exception.ResourceNotFoundException;
+import com.myhourly.jewellery.inventory.event.OrderEvent;
 import com.myhourly.jewellery.inventory.service.InventoryService;
 import com.myhourly.jewellery.metalrate.dto.MetalValueResponse;
 import com.myhourly.jewellery.metalrate.service.MetalRateService;
@@ -52,6 +53,7 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -236,50 +238,74 @@ class OrderServiceTest {
     // ------------------------------------------------------------------ status
 
     @Test
-    void confirmChecksStockAndPublishesOrderConfirmed() {
+    void confirmDeductsStockInInventoryAndPublishesOrderConfirmed() {
         Order order = existingOrder(OrderStatus.PENDING);
         when(orderRepository.findById(5L)).thenReturn(Optional.of(order));
-        when(inventoryService.checkAvailability(10L, 2)).thenReturn(true);
 
         OrderResponse response = service.updateStatus(5L, OrderStatus.CONFIRMED);
 
         assertThat(response.orderStatus()).isEqualTo(OrderStatus.CONFIRMED);
         assertThat(response.updatedBy()).isEqualTo(USER);
+        ArgumentCaptor<OrderEvent> deducted = ArgumentCaptor.forClass(OrderEvent.class);
+        verify(inventoryService).processOrderEvent(deducted.capture());
+        assertThat(deducted.getValue().getEventType()).isEqualTo(OrderStockEvent.ORDER_CONFIRMED);
+        assertThat(deducted.getValue().getOrderId()).isEqualTo(order.getOrderNumber());
+        assertThat(deducted.getValue().getItems()).singleElement()
+                .satisfies(item -> assertThat(item.getProductId()).isEqualTo(10L))
+                .satisfies(item -> assertThat(item.getQuantity()).isEqualTo(2));
+
         ArgumentCaptor<OrderStockEvent> event = ArgumentCaptor.forClass(OrderStockEvent.class);
         verify(eventPublisher).publishEvent(event.capture());
         assertThat(event.getValue().eventType()).isEqualTo(OrderStockEvent.ORDER_CONFIRMED);
         assertThat(event.getValue().orderId()).isEqualTo(order.getOrderNumber());
         assertThat(event.getValue().items()).containsExactly(new OrderStockEvent.Item(10L, 2));
+        // Same event_id, so inventory's Kafka listener skips the copy as already processed.
+        assertThat(event.getValue().eventId()).isEqualTo(deducted.getValue().getEventId());
         verify(auditService).log(eq(AuditAction.ORDER_STATUS_CHANGED), eq("ORDER"), eq(5L), anyString());
     }
 
     @Test
-    void confirmFailsWhenStockIsGone() {
+    void confirmFailsWhenInventoryCannotDeduct() {
         when(orderRepository.findById(5L)).thenReturn(Optional.of(existingOrder(OrderStatus.PENDING)));
-        when(inventoryService.checkAvailability(10L, 2)).thenReturn(false);
+        doThrow(new InsufficientStockException("Insufficient stock for product 10 (requested 2)"))
+                .when(inventoryService).processOrderEvent(any());
 
         assertThatThrownBy(() -> service.updateStatus(5L, OrderStatus.CONFIRMED))
                 .isInstanceOf(InsufficientStockException.class);
-        verify(orderRepository, never()).saveAndFlush(any());
         verify(eventPublisher, never()).publishEvent(any());
+        verify(auditService, never()).log(any(), anyString(), anyLong(), anyString());
     }
 
     @Test
-    void cancellingAConfirmedOrderPublishesOrderCancelled() {
+    void cancellingAConfirmedOrderRestoresStockAndPublishesOrderCancelled() {
         when(orderRepository.findById(5L)).thenReturn(Optional.of(existingOrder(OrderStatus.IN_PROGRESS)));
 
         service.updateStatus(5L, OrderStatus.CANCELLED);
 
+        ArgumentCaptor<OrderEvent> restored = ArgumentCaptor.forClass(OrderEvent.class);
+        verify(inventoryService).processOrderEvent(restored.capture());
+        assertThat(restored.getValue().getEventType()).isEqualTo(OrderStockEvent.ORDER_CANCELLED);
         ArgumentCaptor<OrderStockEvent> event = ArgumentCaptor.forClass(OrderStockEvent.class);
         verify(eventPublisher).publishEvent(event.capture());
         assertThat(event.getValue().eventType()).isEqualTo(OrderStockEvent.ORDER_CANCELLED);
     }
 
     @Test
-    void cancellingAPendingOrderSendsNoStockEvent() {
+    void cancellingAPendingOrderMovesNoStock() {
         when(orderRepository.findById(5L)).thenReturn(Optional.of(existingOrder(OrderStatus.PENDING)));
 
         assertThat(service.updateStatus(5L, OrderStatus.CANCELLED).orderStatus()).isEqualTo(OrderStatus.CANCELLED);
+        verify(inventoryService, never()).processOrderEvent(any());
+        verify(eventPublisher, never()).publishEvent(any());
+    }
+
+    @Test
+    void laterLifecycleStepsMoveNoStock() {
+        when(orderRepository.findById(5L)).thenReturn(Optional.of(existingOrder(OrderStatus.CONFIRMED)));
+
+        service.updateStatus(5L, OrderStatus.IN_PROGRESS);
+
+        verify(inventoryService, never()).processOrderEvent(any());
         verify(eventPublisher, never()).publishEvent(any());
     }
 

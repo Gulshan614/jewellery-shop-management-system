@@ -13,9 +13,10 @@ import tools.jackson.databind.json.JsonMapper;
 
 /**
  * Sends order stock events to Kafka only AFTER the order's database transaction commits, so
- * inventory never moves stock for a status change that was rolled back.
- * Known limit (same as the inventory module): if the app stops between commit and send, the
- * event is lost. A transactional outbox would close that gap.
+ * listeners never see a status change that was rolled back.
+ * Stock itself is already moved inside that transaction (OrderService calls InventoryService
+ * directly); inventory's own listener skips these events as already processed. If the app stops
+ * between commit and send, only this notification is lost, not the stock change.
  */
 @Component
 public class OrderEventPublisher {

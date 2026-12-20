@@ -137,22 +137,25 @@ class OrderFlowIntegrationTest {
         assertThat((BigDecimal) itemRow.get("net_weight")).isEqualByComparingTo("10.000");
         assertThat((BigDecimal) itemRow.get("line_total")).isEqualByComparingTo("150000.00");
 
-        // Confirm: an OrderConfirmed event goes out after commit; inventory deducts 2 of 5.
+        // Confirm: inventory deducts 2 of 5 in the same transaction; an OrderConfirmed copy goes to Kafka.
         orderService.updateStatus(created.id(), OrderStatus.CONFIRMED);
+        assertThat(availableStock()).isEqualTo(3);
         String confirmed = captureSentEvent(created.orderNumber());
         assertThat(confirmed).contains("\"event_type\":\"OrderConfirmed\"")
                 .contains("\"order_id\":\"" + created.orderNumber() + "\"")
                 .contains("\"product_id\":" + productId);
+        // Inventory's own Kafka listener receiving that copy must not deduct again.
         inventoryConsumer.consume(confirmed);
-        assertThat(inventoryService.getInventory(productId).getAvailableQuantity()).isEqualTo(3);
+        assertThat(availableStock()).isEqualTo(3);
 
-        // Cancel: an OrderCancelled event goes out; inventory puts the 2 back.
+        // Cancel: inventory puts the 2 back straight away; the Kafka copy is again a no-op.
         clearInvocations(kafkaTemplate);
         orderService.updateStatus(created.id(), OrderStatus.CANCELLED);
+        assertThat(availableStock()).isEqualTo(5);
         String cancelled = captureSentEvent(created.orderNumber());
         assertThat(cancelled).contains("\"event_type\":\"OrderCancelled\"");
         inventoryConsumer.consume(cancelled);
-        assertThat(inventoryService.getInventory(productId).getAvailableQuantity()).isEqualTo(5);
+        assertThat(availableStock()).isEqualTo(5);
 
         assertThat(orderService.getById(created.id()).orderStatus()).isEqualTo(OrderStatus.CANCELLED);
     }
@@ -169,6 +172,36 @@ class OrderFlowIntegrationTest {
                 .isInstanceOf(ResourceNotFoundException.class);
 
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM orders", Long.class)).isEqualTo(before);
+    }
+
+    @Test
+    void twoOrdersCannotBeConfirmedAgainstTheSameStock() {
+        // Both orders fit the 5 in stock when created, but only one can be confirmed.
+        OrderResponse first = orderService.createOrder(
+                new CreateOrderRequest(1L, null, List.of(new OrderItemRequest(productId, 4))));
+        OrderResponse second = orderService.createOrder(
+                new CreateOrderRequest(1L, null, List.of(new OrderItemRequest(productId, 4))));
+
+        orderService.updateStatus(first.id(), OrderStatus.CONFIRMED);
+        assertThat(availableStock()).isEqualTo(1);
+
+        clearInvocations(kafkaTemplate);
+        assertThatThrownBy(() -> orderService.updateStatus(second.id(), OrderStatus.CONFIRMED))
+                .isInstanceOf(InsufficientStockException.class);
+
+        // The refused confirm left nothing behind: order still PENDING, stock untouched, nothing sent.
+        assertThat(orderService.getById(second.id()).orderStatus()).isEqualTo(OrderStatus.PENDING);
+        assertThat(availableStock()).isEqualTo(1);
+        verify(kafkaTemplate, never()).send(anyString(), anyString(), anyString());
+
+        // Once the first order is cancelled, the second one can be confirmed.
+        orderService.updateStatus(first.id(), OrderStatus.CANCELLED);
+        orderService.updateStatus(second.id(), OrderStatus.CONFIRMED);
+        assertThat(availableStock()).isEqualTo(1);
+    }
+
+    private int availableStock() {
+        return inventoryService.getInventory(productId).getAvailableQuantity();
     }
 
     @SuppressWarnings("unchecked")
