@@ -53,6 +53,9 @@ PENDING -> CONFIRMED -> IN_PROGRESS -> READY_FOR_BILLING -> COMPLETED -> DELIVER
    +-> REJECTED                 +--> CANCELLED (from PENDING up to READY_FOR_BILLING)
 ```
 
+Confirming also re-checks the customer: if they were deactivated while the order was `PENDING`, the confirm
+returns 400 (the order can still be cancelled or rejected).
+
 Payment: `UNPAID -> PARTIALLY_PAID -> PAID -> REFUNDED` (also `UNPAID -> PAID`, `PARTIALLY_PAID -> REFUNDED`).
 A cancelled or rejected order can only be moved to `REFUNDED`. Any other move returns 400.
 Orders use optimistic locking; if two people change the same order at once, the second gets 409.

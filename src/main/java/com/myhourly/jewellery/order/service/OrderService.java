@@ -213,6 +213,12 @@ public class OrderService {
             throw new BusinessValidationException(
                     "Order " + order.getOrderNumber() + " cannot move from " + current + " to " + newStatus);
         }
+        if (newStatus == OrderStatus.CONFIRMED) {
+            // Same rule as on create: the customer may have been deactivated while the order was pending.
+            // Cancelling or rejecting such an order is still allowed.
+            requireActiveCustomer(order.getCustomerId());
+        }
+
         order.changeStatus(newStatus, currentUser(), now());
         Order saved = orderRepository.saveAndFlush(order);
 

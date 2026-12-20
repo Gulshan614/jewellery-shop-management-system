@@ -241,6 +241,7 @@ class OrderServiceTest {
     void confirmDeductsStockInInventoryAndPublishesOrderConfirmed() {
         Order order = existingOrder(OrderStatus.PENDING);
         when(orderRepository.findById(5L)).thenReturn(Optional.of(order));
+        givenActiveCustomer(1L);
 
         OrderResponse response = service.updateStatus(5L, OrderStatus.CONFIRMED);
 
@@ -267,6 +268,7 @@ class OrderServiceTest {
     @Test
     void confirmFailsWhenInventoryCannotDeduct() {
         when(orderRepository.findById(5L)).thenReturn(Optional.of(existingOrder(OrderStatus.PENDING)));
+        givenActiveCustomer(1L);
         doThrow(new InsufficientStockException("Insufficient stock for product 10 (requested 2)"))
                 .when(inventoryService).processOrderEvent(any());
 
@@ -274,6 +276,30 @@ class OrderServiceTest {
                 .isInstanceOf(InsufficientStockException.class);
         verify(eventPublisher, never()).publishEvent(any());
         verify(auditService, never()).log(any(), anyString(), anyLong(), anyString());
+    }
+
+    @Test
+    void confirmIsRejectedWhenTheCustomerWasDeactivated() {
+        when(orderRepository.findById(5L)).thenReturn(Optional.of(existingOrder(OrderStatus.PENDING)));
+        when(customerLookup.findActiveFlag(1L)).thenReturn(Optional.of(false));
+
+        assertThatThrownBy(() -> service.updateStatus(5L, OrderStatus.CONFIRMED))
+                .isInstanceOf(BusinessValidationException.class)
+                .hasMessageContaining("inactive");
+        verify(orderRepository, never()).saveAndFlush(any());
+        verify(inventoryService, never()).processOrderEvent(any());
+        verify(eventPublisher, never()).publishEvent(any());
+    }
+
+    @Test
+    void pendingOrderOfADeactivatedCustomerCanStillBeCancelledOrRejected() {
+        when(orderRepository.findById(5L))
+                .thenReturn(Optional.of(existingOrder(OrderStatus.PENDING)))
+                .thenReturn(Optional.of(existingOrder(OrderStatus.PENDING)));
+
+        assertThat(service.updateStatus(5L, OrderStatus.CANCELLED).orderStatus()).isEqualTo(OrderStatus.CANCELLED);
+        assertThat(service.updateStatus(5L, OrderStatus.REJECTED).orderStatus()).isEqualTo(OrderStatus.REJECTED);
+        verify(customerLookup, never()).findActiveFlag(anyLong());
     }
 
     @Test
