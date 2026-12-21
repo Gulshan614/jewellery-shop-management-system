@@ -25,6 +25,10 @@ public class InvoiceItem {
 
     private Long productId;
 
+    @Column(nullable = false)
+    private Integer quantity;
+
+    /** Net weight of one piece. Metal value, making charge and line total cover all pieces. */
     @Column(nullable = false, precision = 12, scale = 3)
     private BigDecimal netWeight;
 
@@ -43,14 +47,21 @@ public class InvoiceItem {
     protected InvoiceItem() {
     }
 
-    public InvoiceItem(Long productId, BigDecimal netWeight, BigDecimal ratePerGram,
+    public InvoiceItem(Long productId, Integer quantity, BigDecimal netWeight, BigDecimal ratePerGram,
                        BigDecimal metalValue, BigDecimal makingCharge, BigDecimal lineTotal) {
         this.productId = productId;
+        this.quantity = quantity;
         this.netWeight = netWeight;
         this.ratePerGram = ratePerGram;
         this.metalValue = metalValue;
         this.makingCharge = makingCharge;
         this.lineTotal = lineTotal;
+    }
+
+    /** Older six-argument form, kept so existing callers still compile. Quantity defaults to 1. */
+    public InvoiceItem(Long productId, BigDecimal netWeight, BigDecimal ratePerGram,
+                       BigDecimal metalValue, BigDecimal makingCharge, BigDecimal lineTotal) {
+        this(productId, 1, netWeight, ratePerGram, metalValue, makingCharge, lineTotal);
     }
 
     void setInvoice(Invoice invoice) {
@@ -59,6 +70,7 @@ public class InvoiceItem {
 
     public Long getId() { return id; }
     public Long getProductId() { return productId; }
+    public Integer getQuantity() { return quantity; }
     public BigDecimal getNetWeight() { return netWeight; }
     public BigDecimal getRatePerGram() { return ratePerGram; }
     public BigDecimal getMetalValue() { return metalValue; }

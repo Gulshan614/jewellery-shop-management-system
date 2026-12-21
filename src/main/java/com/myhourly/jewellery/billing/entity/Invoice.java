@@ -1,7 +1,7 @@
 package com.myhourly.jewellery.billing.entity;
 
-import com.myhourly.jewellery.common.exception.BusinessValidationException;
 import com.myhourly.jewellery.billing.enums.InvoiceStatus;
+import com.myhourly.jewellery.common.exception.BusinessValidationException;
 import jakarta.persistence.CascadeType;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -55,6 +55,19 @@ public class Invoice {
     @Column(nullable = false, updatable = false)
     private LocalDateTime createdAt;
 
+    // Copy of the customer's details at invoicing time, because customers can be hard-deleted.
+    @Column(length = 255)
+    private String customerName;
+
+    @Column(length = 50)
+    private String customerPhone;
+
+    @Column(length = 255)
+    private String customerEmail;
+
+    @Column(length = 1000)
+    private String customerAddress;
+
     @OneToMany(mappedBy = "invoice", cascade = CascadeType.ALL, orphanRemoval = true)
     private List<InvoiceItem> items = new ArrayList<>();
 
@@ -85,6 +98,13 @@ public class Invoice {
         this.invoiceNumber = invoiceNumber;
     }
 
+    public void assignCustomerSnapshot(String name, String phone, String email, String address) {
+        this.customerName = name;
+        this.customerPhone = phone;
+        this.customerEmail = email;
+        this.customerAddress = address;
+    }
+
     public Long getId() { return id; }
     public String getInvoiceNumber() { return invoiceNumber; }
     public Long getCustomerId() { return customerId; }
@@ -96,9 +116,13 @@ public class Invoice {
     public BigDecimal getGrandTotal() { return grandTotal; }
     public InvoiceStatus getStatus() { return status; }
     public LocalDateTime getCreatedAt() { return createdAt; }
+    public String getCustomerName() { return customerName; }
+    public String getCustomerPhone() { return customerPhone; }
+    public String getCustomerEmail() { return customerEmail; }
+    public String getCustomerAddress() { return customerAddress; }
     public List<InvoiceItem> getItems() { return items; }
 
-            public void changeStatus(InvoiceStatus newStatus) {
+    public void changeStatus(InvoiceStatus newStatus) {
         boolean allowed = switch (this.status) {
             case GENERATED -> newStatus == InvoiceStatus.PAID || newStatus == InvoiceStatus.CANCELLED;
             case PAID -> newStatus == InvoiceStatus.GENERATED;
