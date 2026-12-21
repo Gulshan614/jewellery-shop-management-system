@@ -38,3 +38,4 @@ src/main/resources/application-local.properties
 
 # Private local API verification settings and credentials
 /.local/payment-postman/
+/.local/payment-gateway/

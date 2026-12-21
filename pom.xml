@@ -147,6 +147,19 @@
 
     <build>
         <plugins>
+            <!-- Local IDE/Maven runs may load private settings. Never distribute them. -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-jar-plugin</artifactId>
+                <configuration>
+                    <forceCreation>true</forceCreation>
+                    <excludes>
+                        <exclude>**/application-local.properties</exclude>
+                        <exclude>**/application-local.yml</exclude>
+                        <exclude>**/application-local.yaml</exclude>
+                    </excludes>
+                </configuration>
+            </plugin>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-compiler-plugin</artifactId>

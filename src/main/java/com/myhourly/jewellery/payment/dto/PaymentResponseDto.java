@@ -9,6 +9,9 @@ import java.time.LocalDateTime;
 public class PaymentResponseDto {
 
     private Long id;
+    private boolean test;
+    public boolean isTest() { return test; }
+    public void setTest(boolean value) { test = value; }
     private Long invoiceId;
     private BigDecimal amount;
     private PaymentMethod paymentMethod;

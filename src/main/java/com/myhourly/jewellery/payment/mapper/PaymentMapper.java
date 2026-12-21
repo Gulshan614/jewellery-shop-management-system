@@ -16,6 +16,7 @@ public final class PaymentMapper {
         PaymentResponseDto dto = new PaymentResponseDto();
 
         dto.setId(payment.getId());
+        dto.setTest(payment.isGatewayManaged() && !"live".equals(payment.getGatewayMode()));
         dto.setInvoiceId(payment.getInvoiceId());
         dto.setAmount(payment.getAmount());
         dto.setPaymentMethod(payment.getPaymentMethod());

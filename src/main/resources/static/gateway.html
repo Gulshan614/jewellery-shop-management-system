@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<title>JMS · Payment desk</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f6f5;color:#163b3a;font:16px/1.55 system-ui,sans-serif}
+main{max-width:610px;margin:6vh auto;padding:20px}header,li{display:flex;justify-content:space-between;align-items:center;gap:10px}
+section{border:1px solid #dee7e5;background:white;border-radius:20px;margin-top:20px;padding:clamp(20px,5vw,36px)}
+strong{color:#795500;background:#fff1c8;padding:6px 12px;border-radius:24px;font-size:13px}
+h1{margin:0 0 10px;font-size:28px}label{display:block;margin:12px 0;font-weight:500}
+input,button,a{display:block;width:100%;font:inherit;padding:12px;border:1px solid #adbdba;border-radius:10px;margin-top:6px}
+button,a{background:#076956;border:0;color:white;cursor:pointer;text-align:center;text-decoration:none;font-weight:600;margin-top:16px}
+button:disabled{opacity:.55}button.secondary{background:#e5f4ef;color:#115648}li{border-bottom:1px solid #e4ecea;padding:10px 0}
+ul{padding:0}p{color:#526765}#error{color:#973809}#amountLabel{font-size:34px} [hidden]{display:none!important}
+</style>
+<main>
+<header><b>JMS / Payment desk</b><strong id="mode"></strong></header>
+<section id="access"><h1>Staff sign in</h1>
+<form id="login"><label>Email<input type="email" id="email" autocomplete="username" required></label>
+<label>Password<input type="password" id="pwd" autocomplete="current-password" required></label>
+<button>Sign in</button></form></section>
+<section id="create" hidden><h1>Collect a payment</h1>
+<form id="start"><label>Order ID<input id="order" type="number" min="1" required></label>
+<label>Amount in rupees<input id="amount" type="number" step=".01" min="1" max="100000" required></label>
+<button id="make">Create checkout</button></form></section>
+<section id="result" hidden><h1 id="title" aria-live="polite">Waiting for payment</h1>
+<b id="amountLabel"></b>
+<p id="note"></p><a target="_blank" rel="noopener noreferrer" id="pay" hidden>Open secure checkout ↗</a>
+<ul><li>Payment<b id="payment">Checking</b></li><li>Invoice<b id="invoice">Checking</b></li><li>Order payment<b id="orderState">Checking</b></li></ul>
+<button class="secondary" id="refresh">Check gateway now</button>
+<button id="next" hidden>Another payment</button></section>
+<p id="error" role="alert"></p><button id="logout" class="secondary" hidden>Sign out</button>
+</main>
+<script>
+const el=id=>document.getElementById(id);
+const live=new URLSearchParams(location.search).get('mode')==='live';
+const mode=live?'live':'sandbox', root='/api/payment-gateway/'+mode+'/sessions';
+const key='jms-checkout-'+mode;
+el('mode').textContent=live?'LIVE · Real money':'SANDBOX · No real money';
+let auth='',pending=JSON.parse(sessionStorage.getItem(key)||'null'),busy=false,timer;
+async function api(path,data){
+ const r=await fetch(path,{method:data?'POST':'GET',cache:'no-store',credentials:'omit',
+ headers:{'Content-Type':'application/json',...(auth?{Authorization:'Bearer '+auth}:{})},
+ body:data?JSON.stringify(data):undefined});
+ const response=await r.json().catch(()=>null);
+ if(!r.ok)throw Error(r.status===401?'Sign in again to resume.':response?.message||'Could not check the payment. Do not pay twice.');
+ return response;
+}
+function message(e){el('error').textContent=e.message}
+function form(id,action){
+ el(id).onsubmit=async e=>{
+  e.preventDefault();const button=el(id).querySelector('button');
+  if(button.disabled)return;
+  button.disabled=true;el('error').textContent='';
+  try{await action()}catch(error){message(error)}finally{button.disabled=false}
+ };
+}
+function resume(){
+ el('create').hidden=false;
+ if(pending){
+  for(const id of ['order','amount'])el(id).readOnly=true;
+  el('order').value=pending.orderId;el('amount').value=pending.amount;
+  el('make').textContent='Resume this checkout';
+  if(pending.paymentId)track();
+ }
+}
+form('login',async()=>{
+ try{auth=(await api('/api/auth/login',{email:el('email').value.trim(),password:el('pwd').value})).accessToken}
+ finally{el('pwd').value=''}
+ el('access').hidden=true;el('logout').hidden=false;resume();
+});
+form('start',async()=>{
+ if(!pending){
+  pending={requestId:crypto.randomUUID(),orderId:Number(el('order').value),amount:Number(el('amount').value)};
+  sessionStorage.setItem(key,JSON.stringify(pending));resume();
+ }
+ let s;
+ try{s=await api(root,pending)}
+ catch(e){
+  try{await api(root+'/'+pending.requestId)}
+  catch(check){if(check.message==='Gateway attempt not found'){sessionStorage.removeItem(key);pending=null;for(const id of ['order','amount'])el(id).readOnly=false;el('make').textContent='Create checkout'}}
+  throw e;
+ }
+ pending.paymentId=s.paymentId;sessionStorage.setItem(key,JSON.stringify(pending));track();
+});
+function track(){
+ el('create').hidden=true;el('result').hidden=false;
+ el('amountLabel').textContent='₹'+pending.amount.toFixed(2);
+ el('note').textContent='Order '+pending.orderId+' · Payment '+pending.paymentId+' · Keep this tab open. Pay only once.';
+ update(false);
+}
+async function update(force){
+ if(busy)return;
+ busy=true;clearTimeout(timer);el('refresh').disabled=true;
+ let again=true;
+ try{
+  const path=root+'/'+pending.requestId;
+  const s=await (force?api(path+'/reconcile',{}):api(path));
+  if(s.test!==!live||s.paymentId!==pending.paymentId)throw Error('Checkout mismatch. Stop and check the order.');
+  const p=await api('/api/payments/'+s.paymentId);
+  const [i,o]=await Promise.all([api('/api/billing/invoices/'+p.invoiceId),api('/api/v1/orders/id/'+pending.orderId)]);
+  if(i.orderId!==pending.orderId||Number(p.amount)!==pending.amount)throw Error('Invoice mismatch. Check the order.');
+  el('payment').textContent=p.status;el('invoice').textContent=i.status;el('orderState').textContent=o.paymentStatus;
+  el('pay').hidden=true;
+  if(p.status==='PENDING'&&s.gatewayStatus==='pending'&&s.paymentUrl&&(!s.expiresAt||Date.parse(s.expiresAt)>Date.now())){
+   el('pay').href=s.paymentUrl;el('pay').hidden=false;
+  }
+  again=p.status==='PENDING';
+  el('title').textContent=p.status==='COMPLETED'?(live?'Payment successful':'Test payment successful'):
+    again?(s.gatewayStatus==='expired'?'Expired · Checking for late payment':s.gatewayStatus==='review'?'Review required':'Waiting for payment'):p.status;
+  el('next').hidden=again;el('refresh').hidden=!again;el('error').textContent='';
+ }catch(e){el('pay').hidden=true;message(e)}
+ finally{busy=false;el('refresh').disabled=false;if(again)timer=setTimeout(()=>update(false),4000)}
+}
+el('refresh').onclick=()=>update(true);
+el('next').onclick=()=>{sessionStorage.removeItem(key);location.reload()};
+el('logout').onclick=async()=>{try{await api('/api/auth/logout',{})}finally{location.reload()}};
+</script></html>

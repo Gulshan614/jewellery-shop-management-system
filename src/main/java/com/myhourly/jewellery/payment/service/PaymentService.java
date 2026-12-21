@@ -23,7 +23,24 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
-public class PaymentService {
+public class PaymentService implements com.myhourly.jewellery.billing.service.InvoiceReceipts {
+
+    @Override
+    @Transactional(readOnly = true)
+    public BigDecimal receivedForInvoice(Long invoiceId) {
+        return netAmount(invoiceId, SUCCESSFUL_STATUSES);
+    }
+
+    public record Balance(Long orderId, BigDecimal total, BigDecimal received, BigDecimal due) {}
+
+    @Transactional(readOnly = true)
+    public Balance balance(Long invoiceId) {
+        var invoice = invoiceService.getById(invoiceId);
+        var received = receivedForInvoice(invoiceId);
+        return new Balance(invoice.orderId(), invoice.grandTotal(), received,
+                invoice.grandTotal().subtract(received).max(BigDecimal.ZERO));
+    }
+
 
     private static final Logger log =
             LoggerFactory.getLogger(PaymentService.class);
@@ -60,6 +77,42 @@ public class PaymentService {
             PaymentRequestDto request,
             String createdBy) {
 
+        return createPaymentInternal(request, createdBy, null, null);
+    }
+
+    @Transactional
+    public PaymentResponseDto createGatewayPayment(PaymentRequestDto request, String createdBy, String mode) {
+        return createPaymentInternal(request, createdBy, mode, null);
+    }
+
+    @Transactional(isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
+    public Payment startPersonalUpi(Long orderId, String recorder, String token) {
+        var prior = paymentRepository.findByPersonalUpiToken(token);
+        if (prior.isPresent()) {
+            Payment p = prior.get();
+            if (!p.getCreatedBy().equals(recorder) || !orderId.equals(invoiceService.getById(p.getInvoiceId()).orderId())) {
+                throw new BusinessValidationException("This checkout belongs to another request");
+            }
+            return p;
+        }
+        // Serialize desks on this bill. Reuse the original token after a refresh.
+        InvoiceResponse invoice = invoiceService.getByIdForUpdate(invoiceService.getActiveByOrderId(orderId).id());
+        requireGenerated(invoice);
+        for (Payment existing : paymentRepository.findByInvoiceIdOrderByCreatedAtDesc(invoice.id())) {
+            if (existing.getStatus() != PaymentStatus.PENDING) continue;
+            if (existing.getPersonalUpiToken() != null) return existing;
+            throw new BusinessValidationException("Resolve the other pending payment before collecting UPI.");
+        }
+        BigDecimal due = invoice.grandTotal().subtract(netAmount(invoice.id(), SUCCESSFUL_STATUSES));
+        validateAmount(due, "Outstanding balance");
+        PaymentRequestDto request = new PaymentRequestDto();
+        request.setOrderId(orderId);
+        request.setPaymentMethod(com.myhourly.jewellery.payment.enums.PaymentMethod.UPI);
+        request.setAmount(due);
+        return savePending(request, recorder, null, token, invoice.id());
+    }
+
+    private PaymentResponseDto createPaymentInternal(PaymentRequestDto request, String createdBy, String mode, String personalToken) {
         if (request == null) {
             throw new BusinessValidationException(
                     "Payment request is required");
@@ -94,8 +147,16 @@ public class PaymentService {
                             + outstanding.max(BigDecimal.ZERO).toPlainString());
         }
 
+        return PaymentMapper.toResponseDto(savePending(request, createdBy, mode, personalToken, invoice.id()));
+    }
+
+    private Payment savePending(PaymentRequestDto request, String createdBy, String mode, String personalToken,
+                                Long invoiceId) {
         Payment payment = new Payment();
-        payment.setInvoiceId(invoice.id());
+        payment.setPersonalUpiToken(personalToken);
+        payment.setGatewayManaged(mode != null);
+        payment.setGatewayMode(mode);
+        payment.setInvoiceId(invoiceId);
         payment.setAmount(request.getAmount());
         payment.setPaymentMethod(request.getPaymentMethod());
         payment.setCreatedBy(createdBy.trim());
@@ -106,8 +167,7 @@ public class PaymentService {
         payment.setStatus(PaymentStatus.PENDING);
         payment.setRefundedAmount(BigDecimal.ZERO);
 
-        Payment savedPayment = paymentRepository.save(payment);
-        return PaymentMapper.toResponseDto(savedPayment);
+        return paymentRepository.save(payment);
     }
 
     @Transactional(readOnly = true)
@@ -155,7 +215,42 @@ public class PaymentService {
     // PENDING -> COMPLETED (payment confirmed by the configured process)
     @Transactional
     public PaymentResponseDto confirmPayment(Long id) {
+        return confirmInternal(id, false, null, null, null);
+    }
+
+    @Transactional
+    public PaymentResponseDto confirmGatewayPayment(Long id) {
+        return confirmInternal(id, true, null, null, null);
+    }
+
+    @Transactional
+    @org.springframework.security.access.prepost.PreAuthorize("hasRole('ADMIN')")
+    public PaymentResponseDto verifyPersonalUpi(Long id, String reference, String admin, BigDecimal credit) {
+        return confirmInternal(id, false, reference, admin, credit);
+    }
+
+    private PaymentResponseDto confirmInternal(Long id, boolean gateway, String reference, String admin, BigDecimal credit) {
         Payment payment = lockPending(id, PaymentStatus.COMPLETED);
+        if (payment.isGatewayManaged() != gateway) {
+            throw new BusinessValidationException("Gateway payments require verified gateway processing");
+        }
+
+        if (payment.getPersonalUpiToken() != null || admin != null) {
+            if (payment.getPersonalUpiToken() == null || admin == null || admin.isBlank()
+                    || reference == null || !reference.matches("[0-9]{12}")) {
+                throw new BusinessValidationException("Personal UPI requires admin receipt verification");
+            }
+            if (paymentRepository.existsByExternalReference(reference)) {
+                throw new BusinessValidationException("This UPI reference has already been recorded");
+            }
+            validateAmount(credit, "Received amount");
+            if (credit.compareTo(payment.getAmount()) > 0) {
+                throw new BusinessValidationException("Credit exceeds this checkout balance. Reconcile the bank credit first.");
+            }
+            // Replace the reservation with only the amount actually received.
+            payment.setAmount(credit);
+            payment.recordPersonalReceipt(reference, admin);
+        }
 
         // Lock the invoice too and make sure it still accepts payments
         // (it may have been cancelled after this payment was created).
@@ -212,6 +307,7 @@ public class PaymentService {
                     "Only successful payments can be refunded");
         }
 
+        requireManual(payment);
         validateAmount(refundAmount, "Refund amount");
 
         if (refundReason == null || refundReason.isBlank()) {
@@ -329,8 +425,23 @@ public class PaymentService {
         return PaymentMapper.toResponseDto(saved);
     }
 
+    @Transactional
+    @org.springframework.security.access.prepost.PreAuthorize("hasRole('ADMIN')")
+    public void cancelPersonalUpi(Long id) {
+        Payment payment = lockPending(id, PaymentStatus.CANCELLED);
+        if (payment.getPersonalUpiToken() == null) {
+            throw new BusinessValidationException("Not a personal UPI payment");
+        }
+        transition(payment, PaymentStatus.CANCELLED);
+        saveAndMap(payment);
+    }
+
     private Payment changePendingStatus(Long id, PaymentStatus target) {
         Payment payment = lockPending(id, target);
+        requireManual(payment);
+        if (payment.getPersonalUpiToken() != null) {
+            throw new BusinessValidationException("Use admin personal UPI cancellation after checking for credit");
+        }
         transition(payment, target);
         return payment;
     }
@@ -352,6 +463,20 @@ public class PaymentService {
         }
 
         return payment;
+    }
+
+    @Transactional
+    public void failGatewayPayment(Long id) {
+        Payment payment = lockPending(id, PaymentStatus.FAILED);
+        if (!payment.isGatewayManaged()) throw new BusinessValidationException("Not a gateway payment");
+        transition(payment, PaymentStatus.FAILED);
+        saveAndMap(payment);
+    }
+
+    private void requireManual(Payment payment) {
+        if (payment.isGatewayManaged()) {
+            throw new BusinessValidationException("Gateway payments cannot be manually changed or refunded; no bank refund is supported");
+        }
     }
 
     // Money counted for an invoice: payment amounts minus refunds,

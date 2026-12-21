@@ -26,6 +26,40 @@ public class Payment {
     @Column(name = "invoice_id", nullable = false)
     private Long invoiceId;
 
+    // Personal UPI is a separate manual receipt, never a provider settlement.
+    @Column(length=36, unique=true)
+    private String personalUpiToken;
+    @Column(length=12, unique=true)
+    private String personalUpiReference;
+    @Column(length=150)
+    private String verifiedBy;
+    private LocalDateTime verifiedAt;
+
+    public String getPersonalUpiToken() { return personalUpiToken; }
+    public void setPersonalUpiToken(String token) { this.personalUpiToken = token; }
+    public String getPersonalUpiReference() { return personalUpiReference; }
+    public String getVerifiedBy() { return verifiedBy; }
+    public LocalDateTime getVerifiedAt() { return verifiedAt; }
+    public void recordPersonalReceipt(String reference, String admin) {
+        personalUpiReference = reference;
+        externalReference = reference;
+        verifiedBy = admin;
+        verifiedAt = LocalDateTime.now();
+    }
+
+    // Gateway payments must never be manually confirmed/refunded.
+    @Column(nullable = false)
+    private boolean gatewayManaged;
+
+    @Column(length = 8)
+    private String gatewayMode;
+
+    public String getGatewayMode() { return gatewayMode; }
+    public void setGatewayMode(String mode) { gatewayMode = mode; }
+
+    public boolean isGatewayManaged() { return gatewayManaged; }
+    public void setGatewayManaged(boolean value) { gatewayManaged = value; }
+
     @NotNull(message = "Payment amount is required")
     @DecimalMin(value = "0.01",
             message = "Payment amount must be at least 0.01")

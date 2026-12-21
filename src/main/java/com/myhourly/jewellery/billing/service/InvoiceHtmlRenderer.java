@@ -7,6 +7,13 @@ import org.springframework.stereotype.Component;
 @Component
 public class InvoiceHtmlRenderer {
 
+    private InvoiceReceipts receipts;
+
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    public void setReceipts(InvoiceReceipts receipts) {
+        this.receipts = receipts;
+    }
+
     public String render(InvoiceResponse invoice) {
         StringBuilder rows = new StringBuilder();
         for (InvoiceItemResponse item : invoice.items()) {
@@ -46,8 +53,15 @@ public class InvoiceHtmlRenderer {
             .append("<div><span>Discount</span><span>").append(invoice.discount()).append("</span></div>")
             .append("<div><span>Taxable amount</span><span>").append(invoice.taxableAmount()).append("</span></div>")
             .append("<div><span>Tax</span><span>").append(invoice.tax()).append("</span></div>")
-            .append("<div class=\"grand\"><span>Grand total</span><span>").append(invoice.grandTotal()).append("</span></div>")
-            .append("</div></body></html>");
+            .append("<div class=\"grand\"><span>Grand total</span><span>").append(invoice.grandTotal()).append("</span></div>");
+        if (receipts != null && invoice.status() != com.myhourly.jewellery.billing.enums.InvoiceStatus.CANCELLED) {
+            var received = receipts.receivedForInvoice(invoice.id()).setScale(2);
+            var due = invoice.grandTotal().subtract(received).max(java.math.BigDecimal.ZERO).setScale(2);
+            html.append("<div><span>Net received</span><span>").append(received.toPlainString()).append("</span></div>")
+                .append("<div class=\"grand\"><span>Balance due</span><span>").append(due.toPlainString()).append("</span></div>");
+            if (received.signum() > 0 && due.signum() > 0) html.append("<p>Partially paid</p>");
+        }
+        html.append("</div></body></html>");
         return html.toString();
     }
 }

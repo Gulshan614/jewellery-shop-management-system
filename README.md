@@ -188,3 +188,78 @@ postman collection run postman/collections/payment-regression \
 The `.local/payment-postman/` directory is gitignored. Tokens are kept only in
 run-local variables. Cloud reporting is disabled by the run command; shared
 collection files contain placeholders rather than login values.
+
+## Optional UPI gateway
+
+The gateway is disabled by default. Use [isolated sandbox setup](docs/PAYMENT-GATEWAY-SANDBOX.md)
+for local testing. See [QA handover and activation checklist](docs/PAYMENT-GATEWAY-HANDOVER.md)
+for the separate live configuration, pending merchant acceptance and refund limitations.
+
+## Personal UPI · Manual full and partial receipts
+
+This opt-in flow is independent of provider checkout. Use it at a trusted counter only.
+The admin saves the shop UPI ID once on the server. JMS does not identify the payee,
+contact a bank, or automatically verify the credit. The QR transfers real money.
+A bank reference and an admin attestation are required. Treat the reference and
+checkout link as private. Never collect a UPI PIN in the browser.
+
+For a local demo run `sh scripts/run-personal-upi-demo.sh` from the project root.
+It uses loopback port 8082 and the temporary H2 demo account from the
+[sandbox guide](docs/PAYMENT-GATEWAY-SANDBOX.md). Restarting erases demo records.
+Use the normal customer, order and billing APIs first. For a ₹1 invoice use one
+item at ₹0.97, no discount, no making charge, and the default 3% tax.
+For a separate configured JMS instance, enable `payment.personal-upi.enabled=true`
+only after reviewing database changes, access and the manual receipt process.
+Do not deploy the local demo profile or demo credentials.
+
+Set `payment.personal-upi.receiver-file` to a private writable path unique to this shop.
+The launch scripts use separate files in the ignored .local/payment-gateway directory.
+Protect and back up this file. Arrange any receiver change offline after resolving
+all pending transfers. Never share a receiver file between demo and real instances.
+
+1. Sign in at `/personal-upi.html#admin`. On first use enter the bank-verified shop
+   UPI ID twice. Check the recipient in the payer app before sending real money.
+2. Select Collect by UPI for an order, or open `/personal-upi.html#order/123`
+   for order 123. The desk waits for its invoice and reserves the available
+   balance. Reopening the order reuses its pending personal checkout.
+3. The QR omits the amount. The payer enters the agreed amount in their UPI app.
+   Use Customer display on a separate screen to keep the admin controls private.
+   The QR itself cannot be revoked. It does not prove credit or identify the sale.
+4. Match payer, time, amount and 12-digit reference in the receiving account.
+   Enter the actual credit and reference, then click Payment Received to attest.
+   Never rely on screenshots. On timeout reopen by payment ID before retrying.
+   Cancel only after ruling out late credit. Reconcile excess transfers separately.
+5. Each confirmed credit becomes one completed payment. The printed invoice and
+   desk show net received and balance due. A partial receipt leaves the invoice
+   GENERATED and order payment PARTIALLY_PAID. Use Collect remaining balance
+   for another transfer with a different reference. Full payment settles both.
+   The customer page reports only its individual receipt. No bank lookup occurs.
+
+Run `node scripts/test-personal-upi-ui.cjs` for the offline screen checks.
+Test with `./mvnw test -Dtest=PersonalUpiTest` or enable the isolated MySQL checks
+with `./mvnw test -Dtest=PersonalUpiMySqlTest -Djms.personal.mysql=true`.
+The browser QR library is qrcode-generator 1.4.4 by Kazuhiko Arase (MIT).
+
+### Local MySQL verification
+
+Use `sh scripts/run-personal-upi-mysql.sh` with the built JAR and existing private
+local and Postman settings. It binds to 127.0.0.1:8083 and uses persistent
+Jewellery_Shop data. The schema must already contain the personal UPI columns.
+The script disables automatic schema changes and the external gateway.
+Use the existing shop admin login. The temporary H2 credentials are separate.
+Run [the read-only Workbench query](docs/personal-upi-workbench.sql) with the
+payment ID from the admin screen before and after verification. The order's
+payment_status is separate from its fulfilment status. Test records count
+toward reports. Never apply one bank credit to two different sales.
+
+### Hosted checkout desk
+
+Open `/gateway.html` on the sandbox JMS server. Sign in as ADMIN or SALES_STAFF,
+enter an invoiced order ID and amount, then open checkout in a separate tab.
+The desk reads JMS every four seconds. The backend checks the provider on its
+own schedule. Use **Check gateway now** for an immediate lookup. The current
+tab retains the request ID to resume after refresh. Reopen the same tab after
+a timeout to avoid creating a second collection.
+
+Only use `/gateway.html?mode=live` with a separately provisioned live backend.
+Changing the URL cannot enable the gateway or change server mode.

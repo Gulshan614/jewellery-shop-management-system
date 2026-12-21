@@ -16,6 +16,9 @@ import jakarta.persistence.LockModeType;
 
 public interface PaymentRepository extends JpaRepository<Payment, Long> {
 
+    Optional<Payment> findByPersonalUpiToken(String token);
+    boolean existsByExternalReference(String reference);
+
     // Lock payment row during refund/update operations
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT p FROM Payment p WHERE p.id = :id")
