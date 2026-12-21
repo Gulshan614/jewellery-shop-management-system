@@ -47,10 +47,6 @@ public class Customer {
 
     @NotBlank(message = "Customer email is required")
     @Email(message = "Please provide a valid email")
-    @Pattern(
-            regexp = "^[A-Za-z0-9+_.-]+@[A-Za-z0-9-]+\\.[A-Za-z]{2,}$",
-            message = "Please enter a valid email address"
-    )
     @Size(max = 150, message = "Email must not exceed 150 characters")
     @Column(nullable = false, length = 150)
     private String email;
