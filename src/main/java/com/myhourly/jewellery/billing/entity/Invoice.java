@@ -33,6 +33,15 @@ public class Invoice {
 
     private Long orderId;
 
+    /**
+     * Equals orderId while the invoice is active (GENERATED or PAID) and is empty once the invoice is
+     * cancelled. The unique constraint lets MySQL refuse a second active invoice for one order even when
+     * two requests arrive at the same moment. MySQL allows many empty values, so cancelled invoices
+     * never block a new invoice.
+     */
+    @Column(name = "active_order_id", unique = true)
+    private Long activeOrderId;
+
     @Column(nullable = false, precision = 14, scale = 2)
     private BigDecimal subtotal;
 
@@ -55,7 +64,8 @@ public class Invoice {
     @Column(nullable = false, updatable = false)
     private LocalDateTime createdAt;
 
-    // Copy of the customer's details at invoicing time, because customers can be hard-deleted.
+    // Copy of the customer's details at invoicing time, so the printed invoice stays the same
+    // even if the customer's details change or the customer is deactivated later.
     @Column(length = 255)
     private String customerName;
 
@@ -80,6 +90,7 @@ public class Invoice {
         this.invoiceNumber = invoiceNumber;
         this.customerId = customerId;
         this.orderId = orderId;
+        this.activeOrderId = orderId;
         this.subtotal = subtotal;
         this.discountAmount = discountAmount;
         this.taxableAmount = taxableAmount;
@@ -109,6 +120,7 @@ public class Invoice {
     public String getInvoiceNumber() { return invoiceNumber; }
     public Long getCustomerId() { return customerId; }
     public Long getOrderId() { return orderId; }
+    public Long getActiveOrderId() { return activeOrderId; }
     public BigDecimal getSubtotal() { return subtotal; }
     public BigDecimal getDiscountAmount() { return discountAmount; }
     public BigDecimal getTaxableAmount() { return taxableAmount; }
@@ -133,5 +145,9 @@ public class Invoice {
                     "Invoice status cannot change from " + this.status + " to " + newStatus);
         }
         this.status = newStatus;
+        if (newStatus == InvoiceStatus.CANCELLED) {
+            // A cancelled invoice no longer holds its order, so a new invoice can be created.
+            this.activeOrderId = null;
+        }
     }
 }

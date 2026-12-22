@@ -21,6 +21,7 @@ import java.util.EnumSet;
 import java.util.List;
 import java.util.Set;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -53,6 +54,7 @@ public class InvoiceService {
      * the order with the same billing.tax.rate-percent. Nothing is written back to the order.
      * Checks run in this order: the order exists, its status is invoiceable, the customer exists,
      * no active invoice exists for the order, and the order's amounts add up.
+     * The unique active_order_id column is the final guard when two requests arrive at the same moment.
      */
     @Transactional
     public InvoiceResponse createInvoice(InvoiceCreateRequest request) {
@@ -84,7 +86,14 @@ public class InvoiceService {
                     line.makingCharge().multiply(quantity), line.lineTotal()));
         }
 
-        Invoice saved = repository.saveAndFlush(invoice);
+        Invoice saved;
+        try {
+            saved = repository.saveAndFlush(invoice);
+        } catch (DataIntegrityViolationException ex) {
+            // The check above passed, but another request saved an active invoice for this order first.
+            throw new DuplicateResourceException("An active invoice already exists for order "
+                    + order.id() + " (created by another request at the same time)");
+        }
         saved.assignInvoiceNumber(String.format(INVOICE_NUMBER_FORMAT, saved.getId()));
         return toResponse(saved);
     }
