@@ -2,13 +2,14 @@
 
 Owner: Pavin Chengappa. Package: `com.myhourly.jewellery.billing`.
 
-Billing calculates prices (metal value, making charge, discount, tax), creates and stores invoices, controls the invoice status, and renders a printable invoice page.
+Billing creates and stores invoices for confirmed orders, controls the invoice status, renders a printable invoice page, and offers a price preview. An invoice is built only from the order and its customer. The client never sends prices, weights, rates or customer details.
 
-> Status note: the create-invoice request described in section 3 (only `orderId`) applies after the Order and Customer modules are merged into `main`. Until then the pushed branch still accepts `customerId` and `items`. Items marked **Planned** are agreed but not implemented yet.
+> Items marked **Planned** are agreed but not implemented yet.
 
 ## 1. What Billing does and does not do
 
-- Billing calculates and stores invoices. It does not take payments. The Payment module owns payment status.
+- An invoice is created for one order. Billing loads the order from the Order module and the customer from the Customer module, and copies their data.
+- Billing does not take payments. The Payment module owns payment status.
 - Billing never modifies an Order. Order status stays the Order module's job.
 - Billing never imports the Payment module and never reads Payment data.
 - Cancelled invoices stay in the database for audit. An invoice number is never reused.
@@ -31,6 +32,8 @@ billing/
                InvoiceHtmlRenderer, InvoiceCancellationCheck
 ```
 
+`BillingCalculatorService` and `MakingChargeType` serve the price preview (`/api/billing/calculate`). Invoices themselves copy the order's own amounts.
+
 ## 3. API
 
 Base URL: `http://localhost:8080`. Every endpoint needs a JWT (`Authorization: Bearer TOKEN`). Log in at `POST /api/auth/login`.
@@ -38,52 +41,60 @@ Base URL: `http://localhost:8080`. Every endpoint needs a JWT (`Authorization: B
 | Method | Path | Roles | Behaviour |
 |--------|------|-------|-----------|
 | POST | `/api/billing/calculate` | ADMIN, SALES_STAFF | Price preview. Nothing is saved. |
-| POST | `/api/billing/invoices` | ADMIN, SALES_STAFF | Create an invoice. Returns 201. A second active invoice for the same order returns 409. |
+| POST | `/api/billing/invoices` | ADMIN, SALES_STAFF | Create an invoice for an order. Returns 201. |
 | GET | `/api/billing/invoices/{id}` | ADMIN, SALES_STAFF | Fetch by id. |
-| GET | `/api/billing/invoices/bynumber/{invoiceNumber}` | ADMIN, SALES_STAFF | Fetch by number, for example `INV-000001`. |
+| GET | `/api/billing/invoices/by-number/{invoiceNumber}` | ADMIN, SALES_STAFF | Fetch by number, for example `INV-000001`. |
 | GET | `/api/billing/invoices?orderId=` | ADMIN, SALES_STAFF | All invoices of an order. |
-| GET | `/api/billing/invoices/{id}/print` | ADMIN, SALES_STAFF | Printable HTML. Stays JWT-protected. The front end fetches it with the Authorization header and shows it in a new tab. |
+| GET | `/api/billing/invoices/{id}/print` | ADMIN, SALES_STAFF | Printable HTML with quantity and customer details. Stays JWT-protected. The front end fetches it with the Authorization header and shows it in a new tab. |
 | PATCH | `/api/billing/invoices/{id}/status` | ADMIN only | Body `{"status": "CANCELLED"}`. Only CANCELLED is accepted. PAID and GENERATED return 400, because PAID is set only by Payment. |
 
-### Create invoice request (after the Order and Customer integration)
+### Create invoice request
 
 ```json
 { "orderId": 1 }
 ```
 
-Billing loads the order and the customer itself. An unknown order or customer returns 404.
+`orderId` is required. Any other field in the body is not used.
 
-### Create invoice request (current pushed branch, old shape)
+## 4. Creating an invoice from an order
 
-`customerId` (required), `orderId`, `items` (`productId`, `netWeight`, `ratePerGram`, `makingChargeType`, `makingChargeValue`), `discountType`, `discountValue`.
+Checks run in this order:
 
-## 4. Calculation rules
+1. The order exists (`OrderService.getById`). Unknown order: 404.
+2. The order status is `CONFIRMED` or `READY_FOR_BILLING`. Any other status: 400.
+3. The customer exists (`CustomerService.getCustomerById`). Unknown customer: 404.
+4. The order has no active invoice. Otherwise: 409.
+5. The order's own numbers add up: the line totals equal the subtotal, and subtotal minus discount plus tax equals the total. Otherwise: 400.
+
+What is copied from the order:
+
+- Subtotal, discount, tax and grand total. The invoice total equals the order total. The Order module prices the order on the server with the same property `billing.tax.rate-percent`, so Billing does not recalculate tax.
+- Each order line: product, quantity, net weight of one piece, rate per gram, and the stored metal value, making charge and line total. Order stores metal value and making charge per piece, so the invoice line shows them for all pieces (per-piece value times quantity). The rate is the one frozen in the order, so later gold-rate changes never change an old invoice.
+- The customer's name, phone, email and address, stored on the invoice as a snapshot, so the printed invoice stays the same if the customer's details change later or the customer is deactivated.
+
+Other rules:
+
+- Invoice number: `INV-%06d` from the database id, set in the same transaction. It is unique and never reused.
+- Only one active invoice per order. PAID counts as active. A cancelled invoice does not count, so a new invoice can be created after cancelling.
+- The one-active-invoice rule is also enforced by the database: `invoices.active_order_id` holds the order id while the invoice is GENERATED or PAID, is empty when it is CANCELLED, and has a unique constraint. If two requests arrive at the same moment, only one succeeds and the other gets 409.
+- Billing writes nothing back to the order.
+
+## 5. Price preview (`/api/billing/calculate`)
 
 - `metalValue = netWeight x ratePerGram`
 - Making charge by type: PER_GRAM (value x weight), PERCENTAGE (of metal value), FIXED (flat amount).
-- `subtotal` = sum of all lines.
+- `subtotal` = sum of lines.
 - Discount: PERCENTAGE must be 100 or less. FLAT must not be more than the subtotal. A discount type needs a value and a value needs a type.
 - `taxable = subtotal - discount`
 - `tax = taxable x rate / 100`
 - `grandTotal = taxable + tax`
 - Money is rounded to 2 decimals, HALF_UP.
 
-Limits: `netWeight` is greater than 0 (up to 9 integer and 3 decimal digits). `ratePerGram` is greater than 0 (up to 12 integer and 2 decimal digits). `makingChargeValue` is 0 or more (percentage 100 or less).
+Limits: `netWeight` is greater than 0. `ratePerGram` is greater than 0. `makingChargeValue` is 0 or more (percentage 100 or less). Every calculated amount (metal value, making charge, line total, subtotal, grand total) must be 999999999999.99 or less, the limit of the `DECIMAL(14,2)` columns. A larger amount returns 400 with a message that names the field.
 
-**Tax rate:** the property `billing.tax.rate-percent`, default `3`. It must be between 0 and 100, otherwise the app refuses to start. The 3% is not yet confirmed by the manager, so it stays configurable.
+**Tax rate:** the property `billing.tax.rate-percent`, default `3`. It must be between 0 and 100, otherwise the app refuses to start. The Order module uses the same property. The 3% is not yet confirmed by the manager, so it stays configurable.
 
-**Check example:** 10 g at 6000.00, making charge 500.00 PER_GRAM, 10 percent discount.
-Subtotal 65000.00, discount 6500.00, taxable 58500.00, tax 1755.00, grand total 60255.00.
-
-## 5. Creating an invoice from an order (after the integration)
-
-- Only orders with status CONFIRMED or READY_FOR_BILLING can be invoiced. Any other status is rejected.
-- Weight and making charge in the order are per piece. Billing expands each line: total weight = weight x quantity, and a FIXED making charge = charge x quantity.
-- The order discount is applied as a FLAT discount.
-- The order's client-supplied tax is not used. Billing recomputes tax with its own rate (agreed Option A). So the invoice total can differ from the order total (example: 60255.00 on the invoice against 60450.00 on the order).
-- The invoice stores a customer snapshot (name, phone, email, address), because customers are hard-deleted.
-- Only one active invoice per order. A cancelled invoice does not count as active, so a new invoice can be created after cancelling.
-- Invoice number: `INV-%06d` from the database id, set in the same transaction. It is unique and never reused.
+**Check example:** 10 g at 6000.00, making charge 500.00 PER_GRAM, 10 percent discount. Subtotal 65000.00, discount 6500.00, taxable 58500.00, tax 1755.00, grand total 60255.00.
 
 ## 6. Invoice status rules
 
@@ -98,6 +109,7 @@ Everything else is rejected with 400. This includes PAID to CANCELLED (refund fi
 **Planned (agreed with the lead):**
 - The status update is idempotent. Sending the status an invoice already has returns the invoice unchanged and does not fail.
 - Method-level role checks on `updateStatus` (ADMIN any valid status, SALES_STAFF only PAID) and `markUnpaid` (ADMIN only). Refunds are ADMIN only.
+- A listener for an order that is cancelled after invoicing (see section 10).
 
 ## 7. How Payment uses Billing
 
@@ -109,9 +121,7 @@ Payment calls `InvoiceService` in-process. Billing never calls Payment.
 - `updateStatus` (takes the same lock). CANCELLED runs every `InvoiceCancellationCheck` bean.
 - `markUnpaid` (PAID to GENERATED, not exposed over REST)
 
-Payment decides when to mark an invoice PAID: it adds up the successful payments and calls Billing when the total reaches the invoice grand total.
-
-Cancelling goes through the interface `InvoiceCancellationCheck`, which Billing defines and Payment implements (it blocks cancelling when payments exist). This keeps Billing independent of Payment.
+Payment adds up the successful payments and calls Billing to mark the invoice PAID when the total reaches the invoice grand total. Cancelling goes through the interface `InvoiceCancellationCheck`, which Billing defines and Payment implements (it blocks cancelling when payments exist). This keeps Billing independent of Payment.
 
 ## 8. Errors
 
@@ -119,25 +129,31 @@ Errors use the shared `ApiError` (timestamp, status, error, message, path, field
 
 | Status | When |
 |--------|------|
-| 400 | Validation errors (field keys like `items[0].netWeight`), unreadable JSON, bad enum, invalid status move, order status not billable |
+| 400 | Missing `orderId`, order status not billable, order amounts that do not add up, validation errors (field keys like `items[0].netWeight`), amount above the limit, invalid status move, unreadable JSON or bad enum, missing request parameter |
 | 401 | No or invalid token |
 | 403 | Role not allowed (for example SALES_STAFF cancelling an invoice) |
-| 404 | Unknown invoice, order or customer |
+| 404 | Unknown invoice, order or customer, or a URL that matches no endpoint |
+| 405 | HTTP method not supported by the endpoint |
 | 409 | A second active invoice for the same order |
+| 415 | Unsupported content type |
 
 ## 9. Database
 
 Schema is built by Hibernate (`ddl-auto=update`). Hibernate does not change existing columns. After an entity change, reset the local database in MySQL Workbench, one line at a time: `DROP DATABASE jewellery_shop;` then `CREATE DATABASE jewellery_shop CHARACTER SET utf8mb4;`
 
-**invoices:** `id`, `invoice_number` (unique), `customer_id`, `order_id` (nullable), `subtotal`, `discount_amount`, `taxable_amount`, `tax_amount`, `grand_total` (all `DECIMAL(14,2)`), `status` (string), `created_at`. After the integration: `customer_name`, `customer_phone`, `customer_email`, `customer_address`.
+**invoices:** `id`, `invoice_number` (unique), `customer_id`, `order_id`, `active_order_id` (unique, empty when cancelled), `subtotal`, `discount_amount`, `taxable_amount`, `tax_amount`, `grand_total` (all `DECIMAL(14,2)`), `status` (string), `created_at`, `customer_name`, `customer_phone`, `customer_email`, `customer_address`.
 
-**invoice_items:** `id`, `invoice_id`, `product_id`, `net_weight` (`DECIMAL(12,3)`), `rate_per_gram`, `metal_value`, `making_charge`, `line_total` (`DECIMAL(14,2)`). After the integration: `quantity`.
+**invoice_items:** `id`, `invoice_id`, `product_id`, `quantity`, `net_weight` (`DECIMAL(12,3)`, one piece), `rate_per_gram`, `metal_value`, `making_charge`, `line_total` (`DECIMAL(14,2)`).
 
 Links to other modules are plain `Long` ids. There are no JPA relations and no foreign keys across modules.
 
-## 10. Known limits and open items
+**Existing databases:** the new `active_order_id` column is empty for invoices created earlier. To protect them too, run once: `UPDATE invoices SET active_order_id = order_id WHERE status <> 'CANCELLED';`
 
-- **One active invoice per order** is enforced only in `InvoiceService`. Two simultaneous requests could both pass. Planned fix: lock the order row while invoicing, or restore a database rule.
-- **Order cancelled after invoicing:** the active invoice must go through cancellation. Order publishes a cancellation event and Billing consumes it. The mechanism (Kafka or an in-app Spring event) is not decided yet.
+## 10. Open items
+
+- **Order cancelled after invoicing:** the active invoice must go through cancellation. The Order module publishes an in-app Spring event (`OrderStockEvent`, type `OrderCancelled`) inside the status-change transaction. It carries the order number, not the numeric id. Billing will listen for it. **Planned.**
+- **Cancelling an order whose invoice has payments:** the lead has not decided whether the order cancellation is blocked until a refund or the invoice is flagged.
+- **Order statuses:** only `CONFIRMED` and `READY_FOR_BILLING` can be invoiced. `COMPLETED` and `DELIVERED` orders are refused. The lead has not confirmed this.
+- **Totals:** the invoice copies the order total. The earlier rule (Billing recalculates with its own tax rate) was dropped because Order now uses the same rate. The lead has not confirmed this.
 - **Tax rate:** 3% awaits confirmation from the manager.
 - Billing tests: JUnit 5 and Mockito. The start-up test needs MySQL and the environment variables from the main README.
