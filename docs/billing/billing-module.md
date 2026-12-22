@@ -105,10 +105,11 @@ Limits: `netWeight` is greater than 0. `ratePerGram` is greater than 0. `makingC
 | PAID | GENERATED | Payment module, after a refund drops the net paid below the grand total (`markUnpaid`) |
 
 Everything else is rejected with 400. This includes PAID to CANCELLED (refund first) and any change from CANCELLED.
+**Repeat-safe and role-protected:**
+- Sending the status an invoice already has returns the invoice unchanged and does nothing else. A second cancel does not run the payment check again. `markUnpaid` on an invoice that is already GENERATED also returns it unchanged. Invalid moves (PAID to CANCELLED, or any change from CANCELLED) still return 400.
+- `updateStatus`: ADMIN may set any valid status, SALES_STAFF only PAID. `markUnpaid`: ADMIN only. The rules are in the service, so Payment's direct calls are protected too. Payment must call them with a logged-in user.
 
-**Planned (agreed with the lead):**
-- The status update is idempotent. Sending the status an invoice already has returns the invoice unchanged and does not fail.
-- Method-level role checks on `updateStatus` (ADMIN any valid status, SALES_STAFF only PAID) and `markUnpaid` (ADMIN only). Refunds are ADMIN only.
+**Planned:**
 - A listener for an order that is cancelled after invoicing (see section 10).
 
 ## 7. How Payment uses Billing
