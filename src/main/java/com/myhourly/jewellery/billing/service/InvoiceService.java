@@ -22,6 +22,7 @@ import java.util.List;
 import java.util.Set;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -164,7 +165,14 @@ public class InvoiceService {
         return toResponse(findForUpdate(id));
     }
 
-    /** GENERATED to PAID or CANCELLED. Cancelling runs every registered cancellation check. */
+    /**
+     * GENERATED to PAID or CANCELLED. ADMIN may set any valid status, SALES_STAFF only PAID.
+     * Safe to repeat: when the invoice already has the requested status, it is returned unchanged
+     * and nothing runs again (a second cancel does not repeat the payment check).
+     * Cancelling runs every registered cancellation check.
+     */
+    @PreAuthorize("hasRole('ADMIN') or (hasRole('SALES_STAFF') "
+            + "and #newStatus == T(com.myhourly.jewellery.billing.enums.InvoiceStatus).PAID)")
     @Transactional
     public InvoiceResponse updateStatus(Long id, InvoiceStatus newStatus) {
         if (newStatus == InvoiceStatus.GENERATED) {
@@ -172,6 +180,9 @@ public class InvoiceService {
                     "An invoice can only be set back to GENERATED through the refund flow");
         }
         Invoice invoice = findForUpdate(id);
+        if (invoice.getStatus() == newStatus) {
+            return toResponse(invoice);
+        }
         if (newStatus == InvoiceStatus.CANCELLED) {
             InvoiceResponse current = toResponse(invoice);
             cancellationChecks.orderedStream().forEach(check -> check.assertCanCancel(current));
@@ -180,10 +191,17 @@ public class InvoiceService {
         return toResponse(invoice);
     }
 
-    /** For the Payment module: PAID back to GENERATED after a refund drops the net paid amount. */
+    /**
+     * For the Payment module: PAID back to GENERATED after a refund drops the net paid amount.
+     * ADMIN only. Safe to repeat: an invoice that is already GENERATED is returned unchanged.
+     */
+    @PreAuthorize("hasRole('ADMIN')")
     @Transactional
     public InvoiceResponse markUnpaid(Long id) {
         Invoice invoice = findForUpdate(id);
+        if (invoice.getStatus() == InvoiceStatus.GENERATED) {
+            return toResponse(invoice);
+        }
         invoice.changeStatus(InvoiceStatus.GENERATED);
         return toResponse(invoice);
     }

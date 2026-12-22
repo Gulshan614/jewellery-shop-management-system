@@ -405,11 +405,5 @@ class InvoiceServiceTest {
         assertEquals(InvoiceStatus.GENERATED, service.markUnpaid(6L).status());
     }
 
-    @Test
-    void markUnpaidRejectsAnInvoiceThatIsNotPaid() {
-        when(repository.findByIdForUpdate(7L))
-                .thenReturn(Optional.of(invoiceWithId(7L, 100L, "INV-000007")));
-
-        assertThrows(BusinessValidationException.class, () -> service.markUnpaid(7L));
-    }
+    
 }
