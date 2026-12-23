@@ -9,7 +9,7 @@ import java.util.Set;
  * <pre>
  * UNPAID         -> PARTIALLY_PAID, PAID
  * PARTIALLY_PAID -> PAID, REFUNDED
- * PAID           -> REFUNDED
+ * PAID           -> PARTIALLY_PAID, REFUNDED
  * REFUNDED is final.
  * </pre>
  */
@@ -22,7 +22,7 @@ public enum PaymentStatus {
     private static final Map<PaymentStatus, Set<PaymentStatus>> NEXT = Map.of(
             UNPAID, EnumSet.of(PARTIALLY_PAID, PAID),
             PARTIALLY_PAID, EnumSet.of(PAID, REFUNDED),
-            PAID, EnumSet.of(REFUNDED),
+            PAID, EnumSet.of(PARTIALLY_PAID, REFUNDED),
             REFUNDED, EnumSet.noneOf(PaymentStatus.class));
 
     public boolean canMoveTo(PaymentStatus next) {

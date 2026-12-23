@@ -64,6 +64,49 @@ public class AuditService {
         auditLogRepository.save(auditLog);
     }
 
+    /**
+     * Records an action done by the application itself, with no logged-in user, for example the
+     * payment gateway webhook or a scheduled job. The row has no actor user id and
+     * {@code actor_email = "system:<source>"}, so it is easy to tell apart from user actions.
+     * Only for trusted in-process callers; never call it with a value taken from a request.
+     */
+    @Transactional
+    public void logSystem(
+            AuditAction action,
+            String targetType,
+            Long targetId,
+            String details,
+            String source) {
+
+        AuditLog auditLog = AuditLog.builder()
+                .actorUserId(null)
+                .actorEmail(systemActor(source))
+                .action(action)
+                .targetType(targetType)
+                .targetId(targetId)
+                .details(details)
+                .build();
+
+        auditLogRepository.save(auditLog);
+    }
+
+    /**
+     * The actor name for a system action: {@code "system:" + source}. The source must be a short
+     * lower-case name such as {@code payment-gateway}.
+     */
+    public static String systemActor(String source) {
+        if (source == null || !SYSTEM_SOURCE.matcher(source).matches()) {
+            throw new IllegalArgumentException(
+                    "System source must be 1-40 lower-case letters, digits or hyphens: " + source);
+        }
+        return SYSTEM_ACTOR_PREFIX + source;
+    }
+
+    public static final String SYSTEM_ACTOR_PREFIX = "system:";
+
+    private static final java.util.regex.Pattern SYSTEM_SOURCE =
+            java.util.regex.Pattern.compile("[a-z0-9][a-z0-9-]{0,39}");
+
     @Transactional(readOnly = true)
     public Page<AuditLog> searchAuditLogs(
             AuditAction action,

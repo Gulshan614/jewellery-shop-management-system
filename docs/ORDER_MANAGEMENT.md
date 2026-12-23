@@ -56,7 +56,8 @@ PENDING -> CONFIRMED -> IN_PROGRESS -> READY_FOR_BILLING -> COMPLETED -> DELIVER
 Confirming also re-checks the customer: if they were deactivated while the order was `PENDING`, the confirm
 returns 400 (the order can still be cancelled or rejected).
 
-Payment: `UNPAID -> PARTIALLY_PAID -> PAID -> REFUNDED` (also `UNPAID -> PAID`, `PARTIALLY_PAID -> REFUNDED`).
+Payment: `UNPAID -> PARTIALLY_PAID -> PAID -> REFUNDED` (also `UNPAID -> PAID`, `PARTIALLY_PAID -> REFUNDED`,
+and `PAID -> PARTIALLY_PAID` when part of a fully paid order is refunded and money is still held).
 A cancelled or rejected order can only be moved to `REFUNDED`. Any other move returns 400.
 Orders use optimistic locking; if two people change the same order at once, the second gets 409.
 
@@ -101,6 +102,12 @@ Stock is also checked when the order is created, so staff hear early if an item 
 ## Audit
 
 `ORDER_CREATED`, `ORDER_STATUS_CHANGED` and `ORDER_PAYMENT_STATUS_CHANGED` are written to the audit log with the acting user.
+
+Payment status changed by the application itself, with no logged-in user (the payment gateway webhook and the
+scheduled reconcile job), goes through `OrderService.updatePaymentStatusFromSystem(id, status, "payment-gateway")`.
+It applies the same rules, is not exposed over REST, and records `system:payment-gateway` as the order's
+`updated_by` and as the audit row's `actor_email` (with no actor user id). Paths with a logged-in user keep using
+`updatePaymentStatus`, so the real user is recorded.
 
 ## Tests
 
