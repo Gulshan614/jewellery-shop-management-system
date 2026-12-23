@@ -31,3 +31,11 @@ build/
 
 ### VS Code ###
 .vscode/
+.DS_Store
+
+# Local secrets (never commit)
+src/main/resources/application-local.properties
+
+# Private local API verification settings and credentials
+/.local/payment-postman/
+/.local/payment-gateway/

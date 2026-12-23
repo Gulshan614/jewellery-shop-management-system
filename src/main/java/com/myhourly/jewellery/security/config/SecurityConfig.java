@@ -86,7 +86,10 @@ public class SecurityConfig {
                 .authorizeHttpRequests(auth -> auth
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/personal-upi.html", "/personal-qr.js", "/gateway.html").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/personal-upi/status").permitAll()
                         .requestMatchers("/api/auth/login").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/payment-gateway/sandbox/webhook", "/api/payment-gateway/live/webhook").permitAll()
                         .anyRequest().authenticated())
                 .addFilterBefore(
                         jwtAuthenticationFilter,

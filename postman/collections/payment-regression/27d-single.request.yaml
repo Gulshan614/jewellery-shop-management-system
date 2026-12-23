@@ -1,0 +1,22 @@
+$kind: http-request
+name: "Single payment - Create invoice with three decimal weight"
+order: 27300
+method: POST
+url: "{{base_url}}/api/billing/invoices"
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {"orderId": {{order_id}}}
+scripts:
+  - type: afterResponse
+    language: text/javascript
+    code: |-
+      pm.test("HTTP 201", () => pm.response.to.have.status(201));
+      const data = pm.response.json();
+      pm.test("Response has id", () => pm.expect(data.id).to.exist);
+      if (pm.response.code === 201) pm.variables.set("invoice_id", data.id);
+      pm.test("Status is GENERATED", () => pm.expect(data.status).to.eql("GENERATED"));
+      pm.test("grandTotal is 1158.75", () => pm.expect(Number(data.grandTotal)).to.eql(1158.75));
+      pm.test("Three-decimal weight is preserved", () => pm.expect(Number(data.items[0].netWeight)).to.eql(0.225));

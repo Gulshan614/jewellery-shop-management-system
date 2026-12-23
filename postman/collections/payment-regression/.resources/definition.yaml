@@ -1,0 +1,11 @@
+$kind: collection
+name: Payment integration regression
+description: Use the JMS H2 sandbox with GOLD K22 at INR 5000 per gram. Creates labelled test records without deleting existing data.
+variables:
+  - key: base_url
+    value: 'http://127.0.0.1:8081'
+auth:
+  type: bearer
+  credentials:
+    - key: token
+      value: '{{admin_token}}'
