@@ -1,6 +1,7 @@
 """Build the committed revision only. Keep local config and stale classes out of the release."""
 from pathlib import Path
 import hashlib
+import os
 import shutil
 import subprocess
 import tempfile
@@ -22,7 +23,8 @@ with tempfile.TemporaryDirectory(prefix='jms-package-') as folder:
         'src', '.mvn', 'mvnw', 'pom.xml')
     with zipfile.ZipFile(work/'source.zip') as archive:
         archive.extractall(work)
-    subprocess.run(['sh', './mvnw', 'verify'], cwd=work, check=True)
+    maven = ['mvn'] if os.getenv('JMS_USE_RUNNER_MAVEN') == 'true' else ['sh', './mvnw']
+    subprocess.run([*maven, 'verify'], cwd=work, check=True)
     jar, = (work/'target').glob('*.jar')
     with zipfile.ZipFile(jar) as archive:
         paths = set(archive.namelist())
