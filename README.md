@@ -105,7 +105,7 @@ Under development.
 ## Payment integration branch
 
 Use `feature/payment-gateway-integration`. Review [the integration notes](docs/PAYMENT-REVIEW.md)
-before testing. Billing PR #3 is a dependency.
+before testing. Review Billing #3 and Order #24 before the Payment merge. See the [release audit](docs/JMS-AUDIT.md).
 
 - Payment creation, reading, confirmation, failure and cancellation allow ADMIN
   and SALES_STAFF. Refunds allow ADMIN only.
@@ -235,7 +235,7 @@ A tax or discount mismatch rolls the action back. For an invoiced order, use
 allows resuming an existing gateway attempt. Pending amounts are not receipts.
 Use **Collect** to accept all or part of an outstanding balance. Open the hosted
 checkout in a separate tab. Sandbox payments are simulated.
-The desk reads JMS every four seconds. Stay signed in for automatic settlement. The sandbox desk requests an authenticated lookup every 15 seconds while pending. Use **Check gateway now** for an immediate lookup. The current
+The desk reads JMS every four seconds. The backend can settle verified receipts without an open desk. The sandbox desk requests an authenticated lookup every 15 seconds while pending. Use **Check gateway now** for an immediate lookup. The current
 tab retains the request ID to resume after refresh. Reopen the same tab after
 a timeout to avoid creating a second collection.
 

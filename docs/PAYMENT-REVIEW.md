@@ -1,23 +1,23 @@
 # Payment integration review
 
-See [staging and verification](PAYMENT-DEPLOYMENT.md). Depends on Billing PR #3. Order and Customer come from main. Payment uses
+See [staging and verification](PAYMENT-DEPLOYMENT.md). Includes Billing #3 and Order #24 on top of main. Payment uses
 OrderService.updatePaymentStatus and skips repeated states. A confirmed order
 supplies prices and customer details to Billing through `{"orderId":123}`.
 A second active invoice returns 409. Payment history excludes pending amounts
 from received totals. Full refunds require ADMIN. Order rules are unchanged.
 
-## Review blockers
+## Accounting and audit
 
-- A signed webhook can be accepted before JMS accounting commits. The scheduled
-  job can query the provider. Neither has a logged-in actor for OrderService.currentUser().
-  A transition requiring that actor rolls back, preserving pending payment and
-  retryable event state. Keep the sandbox desk signed in for authenticated
-  reconciliation. If interrupted, reopen the pending checkout and use **Check
-  gateway now**. Do not pay again. The Order owner needs to define a supported
-  audit path for background updates. No synthetic login is used.
-- PAID to PARTIALLY_PAID is prohibited. This includes refunding one of several
-  instalments on a settled bill when other funds remain. The transaction rolls
-  back until Order defines this rule. A full single-payment refund is covered.
+Signed callbacks and scheduled lookups use OrderService.updatePaymentStatusFromSystem
+with the fixed audit actor `system:payment-gateway`. Authenticated desk actions keep the
+staff identity. No client parameter selects the actor. A retry retains unresolved events.
+A webhook acknowledgment alone does not authorize another collection.
+
+Admin partial refunds on eligible receipts reopen the invoice and move PAID to
+PARTIALLY_PAID. A subsequent payment can close the balance. REFUNDED remains
+terminal. The desk and receipt show no collectible balance on a fully refunded order.
+Gateway-managed payments cannot be refunded through the manual refund API.
+No live provider refund or bank transfer is performed.
 
 ## Public routes and settings
 

@@ -1,9 +1,9 @@
 # Payment staging candidate
 
-Source revision `5524a751ef2e` includes Billing `fdb29aa` and main `9249971`.
+Source revision `507a6a91764a` includes Billing `fdb29aa` and Order `9175732` on main `9249971`.
 This is the JMS backend with static payment pages. The Laravel gateway is a
-separate service. Keep live collection disabled until the blockers in
-[Payment review](PAYMENT-REVIEW.md) are resolved, Billing is integrated into
+separate service. Keep live collection disabled until the release checks in
+[the audit](JMS-AUDIT.md) pass, Billing and Order are integrated into
 main, and the release has passed QA on the intended environment.
 
 ## Build and verify
@@ -18,8 +18,8 @@ The release omits the local H2 launcher, developer settings, database and creden
 ## Staging
 
 1. Use a dedicated database and Kafka environment. Back up the target before
-   schema changes. Test restoration on a separate copy. For a blank disposable
-   schema only, bootstrap once with Hibernate update. On an existing schema,
+   schema changes. Test restoration on a separate copy. For a blank database only,
+   load `deploy/001-empty-mysql.sql` with the MySQL client and stop on any error. On an existing schema,
    review migrations separately. Check active invoice uniqueness and backfill
    active_order_id for GENERATED and PAID invoices before enabling writes.
    Hibernate validate alone cannot verify business data or all unique indexes.
@@ -52,22 +52,22 @@ The release omits the local H2 launcher, developer settings, database and creden
    and reconcile against the provider. Restore a compatible application version
    and schema. Do not overwrite newer payment records with an older backup.
 
-## Local verification evidence
+## Container alternative
 
-- JDK 21 default verify passed 661 tests. The 60 opt-in tests ran separately
-  and passed, including 53 MySQL, four Laravel sandbox and three mocked live
-  contract tests. No real provider transactions were sent.
-- The packaged application used an isolated MySQL 9.7.1 server and Kafka 4.2.2
-  single-node broker. Stock went from 1000 to 998 at confirmation, stayed at 998
-  on refused cancellation and returned to 1000 after successful cancellation.
-  Both events were published and consumed. The invoice became CANCELLED.
-- 48 Postman requests with 100 assertions and 73 sandbox HTTP checks passed.
-  Chrome verified customer creation, order confirmation, invoicing, partial
-  checkout, mobile lookup, history and the updated invoice download.
-- An INR 10300 bill settled in three test receipts of 4000, 1300 and 5000.
-  After restarting with schema validation and the gateway disabled, the
-  invoice and order payment were PAID, all three receipts remained and a
-  new gateway checkout was refused. The order fulfilment status was CONFIRMED.
-- Signed events were relayed locally. The successful checkout used signed-in
-  reconciliation. No public webhook, unattended settlement, bank settlement,
-  production schema migration or multi-broker failover was validated.
+From the repository root, set RELEASE to the directory holding one verified JAR.
+Build with `docker build -f deploy/Dockerfile -t jms:staging "$RELEASE"`.
+Use a private, mounted properties file readable by UID 10001, with server.address
+set to 0.0.0.0 inside the container. Publish only on loopback behind the proxy.
+Configure database and Kafka addresses reachable from inside the container,
+including advertised broker listeners. Limit filesystem writes to temporary storage.
+
+```sh
+docker run --read-only --tmpfs /tmp:rw,size=128m --cap-drop ALL \
+  --security-opt no-new-privileges --restart on-failure:5 \
+  -p 127.0.0.1:8080:8080 \
+  --mount type=bind,source=/secure/jms.properties,target=/config/staging.properties,readonly \
+  jms:staging --spring.config.additional-location=file:/config/staging.properties
+```
+
+See [release evidence and checks](JMS-AUDIT.md). Run the SQL checks before and after
+rollout. Alert on nonzero discrepancies, growing event backlogs or Kafka delivery failures.

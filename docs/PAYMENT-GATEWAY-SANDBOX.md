@@ -38,8 +38,7 @@ view. The QR encodes plain text including the order, amount and synthetic UTR.
 Use a QR reader or select a demo app button to fill the test reference. No
 wallet launches and no bank transfer takes place. Submit the 12 digits to
 see verification and a receipt. Three mismatches fail this attempt.
-The gateway records the simulated result. Keep the signed-in desk open for reconciliation.
-Order changes require a real authenticated actor. See [review notes](PAYMENT-REVIEW.md). Avoid paying again.
+The gateway records the simulated result. The scheduler can settle a missed callback with the desk closed. See [review notes](PAYMENT-REVIEW.md). Avoid paying again.
 The original simulator remains available via `?simulator=1` on the checkout URL.
 
 Run `python3 -B scripts/test-customer-checkout.py` with both servers running
@@ -161,7 +160,7 @@ per run and failed events receive backoff up to one hour.
 Gateway expiry does not immediately release the invoice reservation: a valid
 late-paid event may follow. Failed sandbox payments release their reservation.
 Newer event sequences prevent older events reverting accounting. Scheduled
-status lookup detects missed webhook deliveries. An authenticated reconciliation is required for order status changes.
+status lookup detects missed webhook deliveries. Scheduled updates use the system audit actor. The background test polls JMS without submitting reconciliation requests.
 
 ## Local delivery limitation
 
