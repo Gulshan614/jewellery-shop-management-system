@@ -13,6 +13,6 @@ class PersonalUpiMySqlTest extends PersonalUpiTest {
     @DynamicPropertySource
     static void scratchDatabase(DynamicPropertyRegistry registry) {
         String db="jms_personal_test_"+java.util.UUID.randomUUID().toString().replace("-","");
-        registry.add("spring.datasource.url",()->"jdbc:mysql://127.0.0.1:3306/"+db+"?createDatabaseIfNotExist=true");
+        registry.add("spring.datasource.url",()->"jdbc:mysql://127.0.0.1:"+Integer.getInteger("jms.mysql.port",3306)+"/"+db+"?createDatabaseIfNotExist=true");
     }
 }

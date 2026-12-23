@@ -15,7 +15,7 @@ class GatewayMySqlTest extends GatewayIntegrationTest {
     private static final String DB="jms_gateway_sandbox_"+java.util.UUID.randomUUID().toString().replace("-","");
     @DynamicPropertySource
     static void isolatedDatabase(DynamicPropertyRegistry registry) {
-        registry.add("spring.datasource.url", () -> "jdbc:mysql://127.0.0.1:3306/"+DB+"?createDatabaseIfNotExist=true");
+        registry.add("spring.datasource.url", () -> "jdbc:mysql://127.0.0.1:"+Integer.getInteger("jms.mysql.port",3306)+"/"+DB+"?createDatabaseIfNotExist=true");
     }
 
     @BeforeEach void checkCatalog() {

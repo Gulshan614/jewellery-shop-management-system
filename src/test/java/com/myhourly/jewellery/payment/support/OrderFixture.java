@@ -32,7 +32,7 @@ public abstract class OrderFixture {
     private static final AtomicLong PHONE = new AtomicLong(8100000000L);
     @MockitoBean KafkaTemplate<?, ?> kafka;
     @Autowired CustomerService customers;
-    @Autowired OrderService orderService;
+    @Autowired protected OrderService orderService;
     @Autowired ProductRepository products;
     @Autowired MetalRateRepository rates;
     @Autowired InventoryService inventory;

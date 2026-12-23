@@ -9,7 +9,9 @@ import com.myhourly.jewellery.billing.enums.InvoiceStatus;
 import com.myhourly.jewellery.billing.enums.MakingChargeType;
 import com.myhourly.jewellery.billing.service.InvoiceService;
 import com.myhourly.jewellery.common.exception.BusinessValidationException;
+import com.myhourly.jewellery.common.exception.ResourceNotFoundException;
 import com.myhourly.jewellery.order.entity.Order;
+import com.myhourly.jewellery.order.enums.OrderStatus;
 import com.myhourly.jewellery.order.repository.OrderRepository;
 
 import com.myhourly.jewellery.payment.dto.PaymentRequestDto;
@@ -173,11 +175,46 @@ class PaymentOrderBillingIntegrationTest extends com.myhourly.jewellery.payment.
         return json.readTree(response).get("id").asLong();
     }
 
-    private void refundOverHttp(String auth, long id, String amount) throws Exception {
-        mvc.perform(post("/api/payments/" + id + "/refund").header("Authorization", auth)
-                        .contentType(APPLICATION_JSON)
-                        .content("{\"amount\":" + amount + ",\"reason\":\"Customer return\"}"))
-                .andExpect(status().isOk());
+    private int stockForOrder(long id) {
+        return jdbc.queryForObject("""
+                select i.available_quantity from inventory i
+                join order_items oi on oi.product_id=i.product_id where oi.order_id=?
+                """, Integer.class, id);
+    }
+
+    @Test
+    void pendingReceiptBlocksOrderCancellationUntilCancelled() {
+        long id = order().getId();
+        var invoice = invoiceFor(id);
+        long payment = create(id, "400", ADMIN);
+        int reserved = stockForOrder(id);
+
+        assertThrows(BusinessValidationException.class, () -> orderService.updateStatus(id, OrderStatus.CANCELLED));
+        assertEquals(OrderStatus.CONFIRMED, orderService.getById(id).orderStatus());
+        assertEquals(InvoiceStatus.GENERATED, invoices.getById(invoice.id()).status());
+        assertEquals(PaymentStatus.PENDING, payments.getPaymentById(payment).getStatus());
+        assertEquals(reserved, stockForOrder(id));
+
+        payments.cancelPayment(payment);
+        orderService.updateStatus(id, OrderStatus.CANCELLED);
+        assertEquals(InvoiceStatus.CANCELLED, invoices.getById(invoice.id()).status());
+        assertEquals(reserved + 1, stockForOrder(id));
+        assertThrows(ResourceNotFoundException.class, () -> create(id, "400", ADMIN));
+    }
+
+    @Test
+    void partiallyPaidOrderCancellationRollsBackStockAndInvoice() {
+        long id = order().getId();
+        var invoice = invoiceFor(id);
+        long payment = create(id, "400", ADMIN);
+        payments.confirmPayment(payment);
+        int reserved = stockForOrder(id);
+        assertThrows(BusinessValidationException.class, () -> orderService.updateStatus(id, OrderStatus.CANCELLED));
+        assertEquals(OrderStatus.CONFIRMED, orderService.getById(id).orderStatus());
+        assertOrderStatus(id, "PARTIALLY_PAID");
+        assertEquals(InvoiceStatus.GENERATED, invoices.getById(invoice.id()).status());
+        assertEquals(PaymentStatus.COMPLETED, payments.getPaymentById(payment).getStatus());
+        assertEquals(reserved, stockForOrder(id));
     }
 
     private void assertOrderStatus(long id, String status) {
