@@ -1,6 +1,6 @@
 # Payment integration review
 
-Depends on Billing PR #3. Order and Customer come from main. Payment uses
+See [staging and verification](PAYMENT-DEPLOYMENT.md). Depends on Billing PR #3. Order and Customer come from main. Payment uses
 OrderService.updatePaymentStatus and skips repeated states. A confirmed order
 supplies prices and customer details to Billing through `{"orderId":123}`.
 A second active invoice returns 409. Payment history excludes pending amounts

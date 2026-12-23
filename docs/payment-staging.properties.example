@@ -1,0 +1,8 @@
+# Place outside the application. Provide required values through the environment.
+server.address=127.0.0.1
+server.port=8080
+spring.datasource.driver-class-name=com.mysql.cj.jdbc.Driver
+spring.jpa.hibernate.ddl-auto=validate
+spring.kafka.bootstrap-servers=${KAFKA_BOOTSTRAP_SERVERS}
+payment.gateway.enabled=false
+payment.personal-upi.enabled=false
