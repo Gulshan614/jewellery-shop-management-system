@@ -1,6 +1,6 @@
 $kind: http-request
 name: "Admin partial refund of paid order"
-order: 22000
+order: 24000
 method: POST
 url: "{{base_url}}/api/payments/{{second_payment_id}}/refund"
 headers:

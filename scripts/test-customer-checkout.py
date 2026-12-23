@@ -32,13 +32,11 @@ def create(subtotal,tax):
     invoice=jms(desk+'orders/'+str(order['id'])+'/bill',{})
     return order['id'],invoice['id']
 
-session_ids={}
 def checkout(order,invoice,amount):
     session=jms(sessions,dict(requestId=str(uuid.uuid4()),orderId=order,invoiceId=invoice,amount=amount))
     url=session['paymentUrl']
     assert session['test'] and urlsplit(url).netloc=='127.0.0.1:8090'
     assert re.fullmatch(r'http://127\.0\.0\.1:8090/sandbox/pay/TST[A-Z0-9]{16}',url)
-    session_ids[url]=session['requestId']
     return url
 
 def page(url):
@@ -61,8 +59,7 @@ if __name__=='__main__':
     assert send(ref)['status']=='paid'
     assert call(url+'/progress')['reference']==ref
     print('Test QR, wrong reference, valid reference, retry and receipt verified.',flush=True)
-    jms(sessions+'/'+session_ids[url]+'/reconcile',{})
-    for _ in range(40):
+    for _ in range(55):
         entries=jms(desk+'history/'+str(invoice))
         assert len(entries)==1
         if entries[0]['status']=='COMPLETED': break
@@ -73,8 +70,7 @@ if __name__=='__main__':
     url=checkout(order,invoice,100)
     send,ref=page(url)
     assert send(ref)['status']=='paid'
-    jms(sessions+'/'+session_ids[url]+'/reconcile',{})
-    for _ in range(40):
+    for _ in range(55):
         if jms('billing/invoices/'+str(invoice))['status']=='PAID': break
         time.sleep(4)
     assert jms('orders/'+str(order))['paymentStatus']=='PAID'
