@@ -55,7 +55,7 @@ public record GatewayProperties(
                         throw new IllegalStateException("Live gateway database mismatch");
                     }
                 } else if (!url.startsWith("jdbc:h2:mem:")
-                        && !url.equals("jdbc:h2:file:./.local/payment-gateway/jms_gateway_sandbox_desk")
+                        && !url.equals("jdbc:h2:file:./.local/payment-gateway/jms_gateway_sandbox_desk_v2")
                         && (catalog == null || !catalog.startsWith("jms_gateway_sandbox"))) {
                     throw new IllegalStateException("Sandbox gateway requires an isolated jms_gateway_sandbox* database; never use the shop database");
                 }

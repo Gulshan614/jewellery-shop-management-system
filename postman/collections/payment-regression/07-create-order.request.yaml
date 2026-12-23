@@ -2,27 +2,13 @@ $kind: http-request
 name: "Create order"
 order: 7000
 method: POST
-url: "{{base_url}}/api/v1/orders"
+url: "{{base_url}}/api/orders"
 headers:
   Content-Type: application/json
 body:
   type: json
   content: |-
-    {
-      "customerId": {{customer_id}},
-      "discountAmount": 0,
-      "createdBy": "{{admin_email}}",
-      "items": [
-        {
-          "productId": {{product_id}},
-          "quantity": 1,
-          "netWeight": 1.125,
-          "ratePerGramSnapshot": 1000,
-          "makingChargeSnapshot": 0,
-          "taxSnapshot": 33.75
-        }
-      ]
-    }
+    {"customerId": {{customer_id}}, "items": [{"productId": {{product_id}}, "quantity": 1}], "discountAmount": 0}
 scripts:
   - type: afterResponse
     language: text/javascript

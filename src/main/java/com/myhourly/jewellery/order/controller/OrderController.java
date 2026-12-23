@@ -1,9 +1,15 @@
 package com.myhourly.jewellery.order.controller;
 
-import java.util.List;
-
-import org.springframework.http.HttpStatus;
+import com.myhourly.jewellery.common.response.PageResponse;
+import com.myhourly.jewellery.order.dto.CreateOrderRequest;
+import com.myhourly.jewellery.order.dto.OrderResponse;
+import com.myhourly.jewellery.order.dto.UpdateOrderStatusRequest;
+import com.myhourly.jewellery.order.dto.UpdatePaymentStatusRequest;
+import com.myhourly.jewellery.order.enums.OrderStatus;
+import com.myhourly.jewellery.order.service.OrderService;
+import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -13,59 +19,58 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-import com.myhourly.jewellery.order.dto.CreateOrderRequest;
-import com.myhourly.jewellery.order.dto.OrderResponse;
-import com.myhourly.jewellery.order.enums.OrderStatus;
-import com.myhourly.jewellery.order.service.OrderService;
+import java.net.URI;
 
+/**
+ * Orders. ADMIN and SALES_STAFF can create, read and move orders through their lifecycle;
+ * only ADMIN can record payment changes.
+ */
 @RestController
-@RequestMapping("/api/v1/orders")
+@RequestMapping("/api/orders")
+@PreAuthorize("hasAnyRole('ADMIN', 'SALES_STAFF')")
 public class OrderController {
 
-	private final OrderService orderService;
+    private final OrderService orderService;
 
-	public OrderController(OrderService orderService) {
-		this.orderService = orderService;
-	}
-
-	@PostMapping
-    public ResponseEntity<OrderResponse> createOrder(@RequestBody CreateOrderRequest request) {
-        OrderResponse response = orderService.createOrder(request);
-        return new ResponseEntity<>(response, HttpStatus.CREATED);
+    public OrderController(OrderService orderService) {
+        this.orderService = orderService;
     }
 
-	@GetMapping("/id/{id}")
-    public ResponseEntity<OrderResponse> getOrderById(@PathVariable Long id) {
-        OrderResponse response = orderService.getOrderById(id);
-        return ResponseEntity.ok(response);
+    @PostMapping
+    public ResponseEntity<OrderResponse> create(@Valid @RequestBody CreateOrderRequest request) {
+        OrderResponse created = orderService.createOrder(request);
+        return ResponseEntity.created(URI.create("/api/orders/" + created.id())).body(created);
     }
 
-
-	@GetMapping("/{orderNumber}")
-    public ResponseEntity<OrderResponse> getOrderByOrderNumber(@PathVariable String orderNumber) {
-        OrderResponse response = orderService.getOrderByOrderNumber(orderNumber);
-        return ResponseEntity.ok(response);
+    @GetMapping("/{id}")
+    public OrderResponse getById(@PathVariable Long id) {
+        return orderService.getById(id);
     }
 
-    @GetMapping("/customer/{customerId}")
-    public ResponseEntity<List<OrderResponse>> getOrdersByCustomerId(@PathVariable Long customerId) {
-        List<OrderResponse> responses = orderService.getOrdersByCustomerId(customerId);
-        return ResponseEntity.ok(responses);
+    @GetMapping("/number/{orderNumber}")
+    public OrderResponse getByOrderNumber(@PathVariable String orderNumber) {
+        return orderService.getByOrderNumber(orderNumber);
     }
 
     @GetMapping
-    public ResponseEntity<List<OrderResponse>> getAllOrders() {
-        List<OrderResponse> responses = orderService.getAllOrders();
-        return ResponseEntity.ok(responses);
+    public PageResponse<OrderResponse> search(
+            @RequestParam(required = false) Long customerId,
+            @RequestParam(required = false) OrderStatus status,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size) {
+        return orderService.search(customerId, status, page, size);
     }
 
-    @PatchMapping("/{orderNumber}/status")
-    public ResponseEntity<OrderResponse> updateOrderStatus(
-            @PathVariable String orderNumber,
-            @RequestParam OrderStatus status) {
-        OrderResponse response = orderService.updateOrderStatus(orderNumber, status);
-        return ResponseEntity.ok(response);
+    @PatchMapping("/{id}/status")
+    public OrderResponse updateStatus(@PathVariable Long id,
+                                      @Valid @RequestBody UpdateOrderStatusRequest request) {
+        return orderService.updateStatus(id, request.status());
     }
 
-
+    @PatchMapping("/{id}/payment-status")
+    @PreAuthorize("hasRole('ADMIN')")
+    public OrderResponse updatePaymentStatus(@PathVariable Long id,
+                                             @Valid @RequestBody UpdatePaymentStatusRequest request) {
+        return orderService.updatePaymentStatus(id, request.paymentStatus());
+    }
 }

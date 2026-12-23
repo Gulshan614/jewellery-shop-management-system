@@ -71,9 +71,7 @@ article{border-top:1px solid #dbe6e4;padding:20px 0;overflow-wrap:anywhere}
 <label>Product<select id="product" required></select></label>
 <div class="fields">
 <label>Quantity<input id="qty" type="number" min="1" max="999" step="1" value="1" required></label>
-<label>Net weight per item (g)<input id="weight" type="number" min=".001" max="9999" step=".001" required></label>
-<label>Rate per gram (₹)<input id="rate" type="number" min=".01" max="99999999" step=".01" required></label>
-<label>Making charge per item (₹)<input id="making" type="number" min="0" max="99999999" step=".01" value="0" required></label>
+<label>Net weight per item (g)<input id="weight" readonly></label>
 </div>
 <label>Flat discount (₹)<input id="discount" type="number" min="0" step=".01" value="0" required></label>
 <div id="quote" class="metrics" aria-live="polite"></div>
@@ -202,7 +200,7 @@ el('orderForm').oninput=resetQuote;
 function fillProduct(){
  const product=products.find(p=>String(p.id)===el('product').value);
  el('weight').value=product?.netWeight??'';
- el('making').value=product?.makingChargeType==='FIXED'?product.makingChargeValue:'';
+
  resetQuote();
 }
 el('product').onchange=fillProduct;
@@ -213,7 +211,6 @@ async function newOrder(b){
   catalog.push(...result.content);
   if(i+1>=result.totalPages || !result.content.length)break;
  }
- if(!catalog.length && !live)catalog.push({id:1,name:'Demo item',sku:'Sandbox only',netWeight:1,makingChargeType:'FIXED',makingChargeValue:0});
  if(!catalog.length)throw Error('Add an active product in Product Management first.');
  buyer=b;products=catalog;el('orderForm').reset();
  el('buyer').textContent=b.name+' · '+b.phone;
@@ -221,26 +218,18 @@ async function newOrder(b){
  fillProduct();show('orderEditor');
 }
 form('orderForm',async()=>{
- const item={productId:Number(el('product').value),quantity:Number(el('qty').value),
-  netWeight:Number(el('weight').value),ratePerGramSnapshot:Number(el('rate').value),
-  makingChargeSnapshot:Number(el('making').value)};
+ const item={productId:Number(el('product').value),quantity:Number(el('qty').value)};
  const discount=Number(el('discount').value);
  const snapshot=JSON.stringify([buyer.customerId,item,discount]);
  if(reviewed?.snapshot!==snapshot){
-  const bill=await api('/api/billing/calculate',{
-   items:[{productId:item.productId,netWeight:Number((item.netWeight*item.quantity).toFixed(3)),
-    ratePerGram:item.ratePerGramSnapshot,makingChargeType:'FIXED',
-    makingChargeValue:Number((item.makingChargeSnapshot*item.quantity).toFixed(2))}],
-   discountType:discount?'FLAT':'NONE',discountValue:discount});
+  const bill=await api(deskPath+'/quote',{...item,discount});
   if(bill.grandTotal<1 || bill.grandTotal>=1e12)throw Error('Check the total. Minimum checkout is ₹1.');
-  el('quote').replaceChildren(metric('Subtotal',bill.subtotal),metric('Discount',bill.discount),
-    metric('Tax',bill.tax),metric('Total',bill.grandTotal));
-  reviewed={snapshot,tax:bill.tax};el('review').textContent='Create order';
+  el('quote').replaceChildren(metric('Rate per gram',bill.ratePerGram),metric('Making per item',bill.makingCharge),
+    metric('Subtotal',bill.subtotal),metric('Discount',bill.discount),metric('Tax',bill.tax),metric('Total',bill.grandTotal));
+  reviewed={snapshot};el('review').textContent='Create order';
   return;
  }
- item.taxSnapshot=reviewed.tax;
- await api('/api/v1/orders',{customerId:buyer.customerId,createdBy:el('email').value.trim(),
-  discountAmount:discount,items:[item]});
+ await api('/api/orders',{customerId:buyer.customerId,discountAmount:discount,items:[item]});
  resetQuote();await focusCustomer(buyer.customerId,buyer.phone);
 });
 async function downloadBill(b){
@@ -349,7 +338,7 @@ form('start',async()=>{
 });
 // Keep the authenticated desk open. A closed checkout only triggers a server
 // lookup, never a local payment confirmation.
-let checkoutWindow,checkoutWatch;
+let checkoutWindow,checkoutWatch,lastLookup=0;
 function stopWatching(){
  clearInterval(checkoutWatch);
  checkoutWindow=null;
@@ -373,7 +362,7 @@ el('pay').onclick=event=>{
  },350);
 };
 function track(){
- show('result');el('pay').hidden=true;el('balance').textContent='';
+ lastLookup=Date.now();show('result');el('pay').hidden=true;el('balance').textContent='';
  el('title').textContent='Checking payment…';
  for(const field of ['payment','invoice','orderState'])el(field).textContent='Checking';
  el('amountLabel').textContent='₹'+pending.amount.toFixed(2);
@@ -386,10 +375,13 @@ async function update(force){
  let again=true;
  try{
   const path=root+'/'+pending.requestId;
+  // Background workers cannot act as staff. Refresh through the signed-in desk.
+  force=force || (!live && Date.now()-lastLookup>=15000 && el('payment').textContent==='PENDING');
+  if(force)lastLookup=Date.now();
   const s=await (force?api(path+'/reconcile',{}):api(path));
   if(s.test!==!live||s.paymentId!==pending.paymentId)throw Error('Checkout mismatch. Stop and check the order.');
   const p=await api('/api/payments/'+s.paymentId);
-  const [i,o]=await Promise.all([api('/api/billing/invoices/'+p.invoiceId),api('/api/v1/orders/id/'+pending.orderId)]);
+  const [i,o]=await Promise.all([api('/api/billing/invoices/'+p.invoiceId),api('/api/orders/'+pending.orderId)]);
   if((pending.invoiceId && i.id!==pending.invoiceId)||i.orderId!==pending.orderId||Number(p.amount)!==pending.amount)throw Error('Invoice mismatch. Check the order.');
   el('payment').textContent=p.status;el('invoice').textContent=i.status;el('orderState').textContent=o.paymentStatus;
   el('pay').hidden=true;

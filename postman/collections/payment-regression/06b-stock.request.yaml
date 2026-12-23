@@ -1,0 +1,16 @@
+$kind: http-request
+name: "Stock product"
+order: 6500
+method: POST
+url: "{{base_url}}/api/inventory"
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {"productId": {{product_id}}, "initialQuantity": 5, "reorderLevel": 1}
+scripts:
+  - type: afterResponse
+    language: text/javascript
+    code: |-
+      pm.test("HTTP 201", () => pm.response.to.have.status(201));

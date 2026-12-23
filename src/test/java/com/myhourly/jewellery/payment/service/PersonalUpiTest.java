@@ -23,7 +23,7 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 @SpringBootTest(properties={"payment.personal-upi.enabled=true","spring.datasource.url=jdbc:h2:mem:personal;MODE=MySQL"})
 @ActiveProfiles("test")
 @AutoConfigureMockMvc
-class PersonalUpiTest {
+class PersonalUpiTest extends com.myhourly.jewellery.payment.support.OrderFixture {
     @org.springframework.test.context.DynamicPropertySource
     static void receiverFile(org.springframework.test.context.DynamicPropertyRegistry registry) throws Exception {
         var path=java.nio.file.Files.createTempDirectory("jms-receiver").resolve("receiver.txt");
@@ -32,7 +32,7 @@ class PersonalUpiTest {
 
     @org.junit.jupiter.api.BeforeEach
     void setReceiver() throws Exception {
-        var admin=user("admin").roles("ADMIN");
+        var admin=user(ADMIN).roles("ADMIN");
         if(json.readTree(mvc.perform(get(ROOT+"receiver").with(admin)).andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString()).path("upi").isTextual()) return;
         mvc.perform(post(ROOT+"receiver").with(admin).contentType("application/json")
@@ -48,21 +48,28 @@ class PersonalUpiTest {
     record Session(String token,Long id,Long invoice,Long order) {}
 
     Session start(String subtotal) throws Exception {
-        Order order=new Order();
-        order.setOrderNumber("PERSONAL-"+UUID.randomUUID());
-        order.setCustomerId(1L);
-        order.setSubtotalAmount(new BigDecimal(subtotal));
-        order.setTaxAmount(new BigDecimal("0.03"));
-        order.setTotalAmount(order.getSubtotalAmount().add(order.getTaxAmount()));
-        orders.save(order);
-        var invoice=invoices.createInvoice(new InvoiceCreateRequest(1L,order.getId(),List.of(
-                new BillItemRequest(1L,BigDecimal.ONE,new BigDecimal(subtotal),MakingChargeType.FIXED,BigDecimal.ZERO)),
-                DiscountType.NONE,BigDecimal.ZERO));
+        var admin=user(ADMIN).roles("ADMIN");
+        String phone = "9"+String.format("%09d",new java.util.Random().nextInt(1000000000));
+        var customer=mvc.perform(post("/api/customers").with(admin).contentType("application/json")
+                .content(json.writeValueAsBytes(Map.of("name","UPI customer","phone",phone,
+                        "email",phone+"@example.test","address","Sandbox"))))
+                .andExpect(status().isCreated()).andReturn().getResponse();
+        long customerId=json.readTree(customer.getContentAsString()).get("id").asLong();
+        var response=mvc.perform(post("/api/orders").with(admin).contentType("application/json")
+                .content(json.writeValueAsBytes(Map.of("customerId",customerId,
+                        "items",List.of(Map.of("productId",stock(subtotal),"quantity",1))))))
+                .andExpect(status().isCreated()).andReturn().getResponse();
+        long orderId=json.readTree(response.getContentAsString()).get("id").asLong();
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch("/api/orders/"+orderId+"/status")
+                .with(admin).contentType("application/json").content("{\"status\":\"CONFIRMED\"}"))
+                .andExpect(status().isOk());
+        Order order=orders.findById(orderId).orElseThrow();
+        var invoice=invoices.createInvoice(new InvoiceCreateRequest(order.getId()));
         String token=UUID.randomUUID().toString();
         var body=json.writeValueAsString(Map.of("orderId",order.getId(),"requestId",token));
         long id=0;
         for(int i=0;i<2;i++) {
-            var result=mvc.perform(post(ROOT+"start").with(user("admin").roles("ADMIN")).contentType("application/json")
+            var result=mvc.perform(post(ROOT+"start").with(user(ADMIN).roles("ADMIN")).contentType("application/json")
                     .content(body)).andExpect(status().isOk()).andReturn().getResponse();
             long current=json.readTree(result.getContentAsString()).get("paymentId").asLong();
             if(i>0) assertEquals(id,current);
@@ -74,7 +81,7 @@ class PersonalUpiTest {
         verify(s,reference,"1.00",code);
     }
     void verify(Session s,String reference,String amount,int code) throws Exception {
-        mvc.perform(post(ROOT+"verify").with(user("admin").roles("ADMIN")).contentType("application/json")
+        mvc.perform(post(ROOT+"verify").with(user(ADMIN).roles("ADMIN")).contentType("application/json")
                 .content(json.writeValueAsBytes(Map.of("token",s.token,"creditChecked",true,"amount",amount,"reference",reference))))
                 .andExpect(status().is(code));
     }
@@ -89,7 +96,7 @@ class PersonalUpiTest {
         verify(s,"123456789012",200);
         state(s,"COMPLETED");
         var p=payments.findById(s.id).orElseThrow();
-        assertEquals("admin",p.getVerifiedBy());assertNotNull(p.getVerifiedAt());
+        assertEquals(ADMIN,p.getVerifiedBy());assertNotNull(p.getVerifiedAt());
         assertEquals(InvoiceStatus.PAID,invoices.getById(s.invoice).status());
         assertEquals("PAID",orders.findById(s.order).orElseThrow().getPaymentStatus().name());
         verify(s,"123456789012",400);
@@ -98,15 +105,15 @@ class PersonalUpiTest {
     @Test void noBypassOrUncheckedCredit() throws Exception {
         var s=start("0.97");
         String body=json.writeValueAsString(Map.of("token",s.token,"creditChecked",true,"amount","1.00","reference","123456789099"));
-        mvc.perform(post(ROOT+"verify").contentType("application/json").content(body)).andExpect(status().isUnauthorized());
+        mvc.perform(post(ROOT+"verify").with(org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.anonymous()).contentType("application/json").content(body)).andExpect(status().isUnauthorized());
         mvc.perform(post(ROOT+"verify").with(user("sales").roles("SALES_STAFF")).contentType("application/json").content(body))
                 .andExpect(status().isForbidden());
-        mvc.perform(post(ROOT+"verify").with(user("admin").roles("ADMIN")).contentType("application/json").content(body.replace("true","false")))
+        mvc.perform(post(ROOT+"verify").with(user(ADMIN).roles("ADMIN")).contentType("application/json").content(body.replace("true","false")))
                 .andExpect(status().isBadRequest());
         for(String action:List.of("confirm","fail","cancel"))
-            mvc.perform(post("/api/payments/"+s.id+"/"+action).with(user("admin").roles("ADMIN"))).andExpect(status().isBadRequest());
+            mvc.perform(post("/api/payments/"+s.id+"/"+action).with(user(ADMIN).roles("ADMIN"))).andExpect(status().isBadRequest());
         verify(s,"bad",400);state(s,"PENDING");
-        mvc.perform(post(ROOT+"cancel").with(user("admin").roles("ADMIN")).contentType("application/json")
+        mvc.perform(post(ROOT+"cancel").with(user(ADMIN).roles("ADMIN")).contentType("application/json")
                 .content(json.writeValueAsBytes(Map.of("token",s.token,"noCreditChecked",true)))).andExpect(status().isOk());
         state(s,"CANCELLED");
     }
@@ -118,7 +125,7 @@ class PersonalUpiTest {
     }
     @Test void fullBalanceAndReopenUseOneCheckout() throws Exception {
         var s=start("100.00");
-        var admin=user("admin").roles("ADMIN");
+        var admin=user(ADMIN).roles("ADMIN");
         mvc.perform(post(ROOT+"start").with(admin).contentType("application/json")
                 .content(json.writeValueAsBytes(Map.of("orderId",s.order,"requestId",UUID.randomUUID().toString()))))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.token").value(s.token));
@@ -142,7 +149,7 @@ class PersonalUpiTest {
         verify(s,"666666666666","5000.00",200);
         assertEquals("PARTIALLY_PAID",orders.findById(s.order).orElseThrow().getPaymentStatus().name());
         assertEquals(InvoiceStatus.GENERATED,invoices.getById(s.invoice).status());
-        var admin=user("admin").roles("ADMIN");
+        var admin=user(ADMIN).roles("ADMIN");
         mvc.perform(get(ROOT+"balance/"+s.invoice).with(admin)).andExpect(jsonPath("$.due").value(5000.0))
                 .andExpect(jsonPath("$.received").value(5000.0));
         mvc.perform(get("/api/billing/invoices/"+s.invoice+"/print").with(admin))

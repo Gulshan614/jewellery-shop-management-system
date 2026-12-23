@@ -1,5 +1,5 @@
 $kind: http-request
-name: "Invoice reopens after refund"
+name: "Invoice remains paid"
 order: 25000
 method: GET
 url: "{{base_url}}/api/billing/invoices/{{invoice_id}}"
@@ -14,4 +14,4 @@ scripts:
     code: |-
       pm.test("HTTP 200", () => pm.response.to.have.status(200));
       const data = pm.response.json();
-      pm.test("Status is GENERATED", () => pm.expect(data.status).to.eql("GENERATED"));
+      pm.test("Status is PAID", () => pm.expect(data.status).to.eql("PAID"));

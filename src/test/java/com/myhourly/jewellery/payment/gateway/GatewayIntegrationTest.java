@@ -33,7 +33,7 @@ import static org.springframework.http.MediaType.APPLICATION_JSON;
         "payment.gateway.reconcile-delay-ms=3600000"})
 @ActiveProfiles("test")
 @AutoConfigureMockMvc
-class GatewayIntegrationTest {
+class GatewayIntegrationTest extends com.myhourly.jewellery.payment.support.OrderFixture {
     static HttpServer server;
     static final ObjectMapper json = new ObjectMapper();
     static final Map<String,Map<String,Object>> snapshots=new ConcurrentHashMap<>();
@@ -95,11 +95,8 @@ class GatewayIntegrationTest {
     record Fixture(Order order, InvoiceResponse invoice, GatewayPaymentService.Session session) {}
     Fixture fixture() { return fixtureAmount("103"); }
     Fixture fixtureAmount(String amount) {
-        Order order=new Order(); order.setOrderNumber("GW-"+UUID.randomUUID()); order.setCustomerId(900000001L);
-        order.setSubtotalAmount(new BigDecimal("100")); order.setTaxAmount(new BigDecimal("3")); order.setTotalAmount(new BigDecimal("103"));
-        order=orders.save(order);
-        var invoice=invoices.createInvoice(new InvoiceCreateRequest(order.getCustomerId(),order.getId(),List.of(
-                new BillItemRequest(1L,BigDecimal.ONE,new BigDecimal("100"),MakingChargeType.FIXED,BigDecimal.ZERO)),DiscountType.NONE,BigDecimal.ZERO));
+        Order order=confirmedOrder("100");
+        var invoice=invoices.createInvoice(new InvoiceCreateRequest(order.getId()));
         var session=gateway.start(UUID.randomUUID(),order.getId(),new BigDecimal(amount),"staff@example.test");
         return new Fixture(order,invoice,session);
     }
@@ -128,6 +125,52 @@ class GatewayIntegrationTest {
         assertEquals("PAID",orders.findById(f.order.getId()).orElseThrow().getPaymentStatus().name());
         assertTrue(events.findById((String)event.get("event_id")).orElseThrow().processed);
     }
+    @Autowired GatewayRetryConfig retryConfig;
+
+    @Test void anonymousWebhookRetainsPaidEventUntilAuthenticatedReconciliation() throws Exception {
+        var f=fixture();
+        String id=UUID.randomUUID().toString();
+        var event=event(f,"paid",1,id);
+        byte[] body=raw(event);
+        mvc.perform(post("/api/payment-gateway/sandbox/webhook")
+                .with(org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.anonymous())
+                .contentType(APPLICATION_JSON).content(body)
+                .header("X-Signature",signature(body,Instant.now().getEpochSecond())))
+                .andExpect(status().isOk());
+        assertFalse(events.findById(id).orElseThrow().processed);
+        assertEquals("PENDING",gateway.get(f.session.requestId()).paymentStatus());
+        assertEquals(InvoiceStatus.GENERATED,invoices.getById(f.invoice.id()).status());
+        settleAtDesk(f);
+    }
+
+    @Test void scheduledLookupWithoutUserKeepsPaymentRecoverable() throws Exception {
+        var f=fixture();
+        var a=attempts.findById(f.session.requestId()).orElseThrow();
+        a.nextPoll=Instant.now().minusSeconds(30);
+        attempts.saveAndFlush(a);
+        paidSnapshot(f);
+        java.util.concurrent.CompletableFuture.runAsync(retryConfig::retry).get(15,java.util.concurrent.TimeUnit.SECONDS);
+        assertEquals("PENDING",gateway.get(f.session.requestId()).paymentStatus());
+        assertEquals(InvoiceStatus.GENERATED,invoices.getById(f.invoice.id()).status());
+        settleAtDesk(f);
+    }
+
+    private void paidSnapshot(Fixture f) {
+        var data=snapshots.get(f.session.requestId());
+        data.put("status","paid");
+        data.put("verified_by","sandbox");
+        data.put("paid_at",Instant.now().toString());
+    }
+
+    private void settleAtDesk(Fixture f) throws Exception {
+        paidSnapshot(f);
+        mvc.perform(post("/api/payment-gateway/sandbox/sessions/"+f.session.requestId()+"/reconcile")
+                .with(user(ADMIN).roles("ADMIN"))).andExpect(status().isOk());
+        assertEquals("COMPLETED",gateway.get(f.session.requestId()).paymentStatus());
+        assertEquals(InvoiceStatus.PAID,invoices.getById(f.invoice.id()).status());
+        assertEquals("PAID",orders.findById(f.order.getId()).orElseThrow().getPaymentStatus().name());
+    }
+
     @Test void manualEndpointsCannotBypassGateway() {
         var f=fixture();
         assertThrows(BusinessValidationException.class,()->payments.confirmPayment(f.session.paymentId()));
@@ -145,8 +188,8 @@ class GatewayIntegrationTest {
     @Test void timeoutAfterRemoteWriteRecoversWithoutSecondCharge() {
         var f=fixture(); var id=UUID.randomUUID();
         // New invoice for a distinct order because the first amount is reserved.
-        Order o=new Order();o.setOrderNumber("RETRY-"+id);o.setCustomerId(900000002L);o.setSubtotalAmount(BigDecimal.TEN);o.setTaxAmount(BigDecimal.ZERO);o.setTotalAmount(BigDecimal.TEN);orders.save(o);
-        invoices.createInvoice(new InvoiceCreateRequest(o.getCustomerId(),o.getId(),List.of(new BillItemRequest(1L,BigDecimal.ONE,new BigDecimal("100"),MakingChargeType.FIXED,BigDecimal.ZERO)),DiscountType.NONE,BigDecimal.ZERO));
+        Order o=confirmedOrder("100");
+        invoices.createInvoice(new InvoiceCreateRequest(o.getId()));
         int before=posts;dropCreateResponse=true;
         assertThrows(org.springframework.web.server.ResponseStatusException.class,()->gateway.start(id,o.getId(),BigDecimal.TEN,"staff@example.test"));
         assertEquals("PENDING",gateway.get(id.toString()).paymentStatus());
@@ -160,16 +203,17 @@ class GatewayIntegrationTest {
         deliver(event(f,"expired",1,UUID.randomUUID().toString()));
         assertEquals("COMPLETED",gateway.get(f.session.requestId()).paymentStatus());
     }
-    @Test void orderSyncFailurePersistsEventAndRetriesAfterOrderReturns() throws Exception {
-        var f=fixture();orders.deleteById(f.order.getId());
+    @Test void cancelledOrderRollsBackAndEventCanRetryAfterFixtureRepair() throws Exception {
+        var f=fixture();
+        jdbc.update("update orders set order_status='CANCELLED' where id=?",f.order.getId());
         var event=event(f,"paid",1,UUID.randomUUID().toString());deliver(event);
         var saved=events.findById((String)event.get("event_id")).orElseThrow();
         assertFalse(saved.processed);assertEquals(1,saved.attempts);
         assertEquals("PENDING",gateway.get(f.session.requestId()).paymentStatus());
         assertEquals(InvoiceStatus.GENERATED,invoices.getById(f.invoice.id()).status());
-        // Repair test fixture through SQL so the exact Order ID is restored.
-        jdbc.update("insert into orders (id,order_number,customer_id,order_status,payment_status,subtotal_amount,tax_amount,total_amount,created_at) values (?, ?, 1,'PENDING','UNPAID',100,3,103,CURRENT_TIMESTAMP)", f.order.getId(), "REPAIRED-"+UUID.randomUUID());
-        gateway.process(saved.id);
+        // Restore only this test fixture after the rejected payment.
+        jdbc.update("update orders set order_status='CONFIRMED' where id=?",f.order.getId());
+        deliver(event);
         assertTrue(events.findById(saved.id).orElseThrow().processed);
         assertEquals("COMPLETED",gateway.get(f.session.requestId()).paymentStatus());
     }
@@ -202,13 +246,13 @@ class GatewayIntegrationTest {
     }
     @Test void gatewaySessionRequiresLoginAndRole() throws Exception {
         var f=fixture();
-        mvc.perform(get("/api/payment-gateway/sandbox/sessions/"+f.session.requestId())).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/payment-gateway/sandbox/sessions/"+f.session.requestId()).with(org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.anonymous())).andExpect(status().isUnauthorized());
         mvc.perform(get("/api/payment-gateway/sandbox/sessions/"+f.session.requestId()).with(user("viewer").roles("USER"))).andExpect(status().isForbidden());
-        mvc.perform(get("/api/payment-gateway/sandbox/sessions/"+f.session.requestId()).with(user("staff").roles("SALES_STAFF"))).andExpect(status().isOk());
+        mvc.perform(get("/api/payment-gateway/sandbox/sessions/"+f.session.requestId()).with(user(ADMIN).roles("SALES_STAFF"))).andExpect(status().isOk());
     }
     private static final String DESK="/api/payment-gateway/sandbox/desk/";
 
-    @Test void deskRequiresStaff() throws Exception {
+    @Test @org.springframework.security.test.context.support.WithAnonymousUser void deskRequiresStaff() throws Exception {
         var payload=raw(Map.of("query","Demo"));
         mvc.perform(post(DESK+"search").contentType(APPLICATION_JSON).content(payload))
                 .andExpect(status().isUnauthorized());
@@ -224,17 +268,16 @@ class GatewayIntegrationTest {
     }
 
     @Test void returningCustomerCanFindAndSettleOldBill() throws Exception {
-        var staff=user("staff").roles("SALES_STAFF");
+        var staff=user(ADMIN).roles("SALES_STAFF");
         String email="desk"+UUID.randomUUID().toString().substring(0,8)+"@example.test";
         String phone="9"+String.format("%09d",new Random().nextInt(1000000000));
         var customer=mvc.perform(post("/api/customers").with(staff).contentType(APPLICATION_JSON)
                 .content(raw(Map.of("name","Vishal Demo","phone",phone,"email",email,"address","Test desk"))))
                 .andExpect(status().isCreated()).andReturn().getResponse();
         long customerId=json.readTree(customer.getContentAsString()).get("id").asLong();
-        var item=Map.of("quantity",1,"productId",1,"netWeight",1,"ratePerGramSnapshot",100,
-                "makingChargeSnapshot",0,"taxSnapshot",3);
-        var order=mvc.perform(post("/api/v1/orders").with(staff).contentType(APPLICATION_JSON)
-                .content(raw(Map.of("customerId",customerId,"createdBy","staff","items",List.of(item)))))
+        var item=Map.of("quantity",1,"productId",stock("100"));
+        var order=mvc.perform(post("/api/orders").with(staff).contentType(APPLICATION_JSON)
+                .content(raw(Map.of("customerId",customerId,"items",List.of(item)))))
                 .andExpect(status().isCreated()).andReturn().getResponse();
         long orderId=json.readTree(order.getContentAsString()).get("id").asLong();
         mvc.perform(post(DESK+"orders/"+orderId+"/bill").with(staff)).andExpect(status().isOk());
@@ -313,7 +356,7 @@ class GatewayIntegrationTest {
         var f=fixture();
         String path="/api/payment-gateway/sandbox/sessions/unresolved";
         mvc.perform(get(path).with(user("cashier").roles("SALES_STAFF"))).andExpect(status().isForbidden());
-        String result=mvc.perform(get(path).with(user("admin").roles("ADMIN"))).andExpect(status().isOk())
+        String result=mvc.perform(get(path).with(user(ADMIN).roles("ADMIN"))).andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
         assertTrue(result.contains(f.session.requestId()));
         assertFalse(result.contains("paymentUrl"));

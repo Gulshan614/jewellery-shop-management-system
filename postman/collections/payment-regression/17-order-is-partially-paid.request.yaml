@@ -2,7 +2,7 @@ $kind: http-request
 name: "Order is partially paid"
 order: 17000
 method: GET
-url: "{{base_url}}/api/v1/orders/id/{{order_id}}"
+url: "{{base_url}}/api/orders/{{order_id}}"
 auth:
   type: bearer
   credentials:

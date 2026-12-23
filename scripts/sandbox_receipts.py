@@ -26,17 +26,24 @@ def plan(args):
     return subtotal, tax, total, parts
 
 
+def order_body(products, customer, subtotal):
+    ring = next(p for p in products['content'] if p['name'] == 'Demo ring')
+    cents = int(money(subtotal) * 100)
+    qty = (cents + 504999) // 505000
+    return dict(customerId=customer['id'], discountAmount=(qty*505000-cents)/100,
+                items=[dict(productId=ring['id'], quantity=qty)])
+
+
+def create_bill(request, admin, customer, subtotal):
+    products = request('GET', '/api/products?active=true&size=100', token=admin)
+    order = request('POST', '/api/orders', order_body(products, customer, subtotal), admin, 201)
+    invoice = request('POST', '/api/payment-gateway/sandbox/desk/orders/'+str(order['id'])+'/bill', {}, admin)
+    return order, invoice
+
+
 def run_demo(schedule, request, check, admin, customer, root, php):
     subtotal, tax, total, parts = schedule
-    order = request('POST', '/api/v1/orders', {
-        'customerId': customer['id'], 'discountAmount': 0, 'createdBy': 'Sandbox demo',
-        'items': [{'productId': 1, 'quantity': 1, 'netWeight': 1,
-                   'ratePerGramSnapshot': float(subtotal), 'makingChargeSnapshot': 0,
-                   'taxSnapshot': float(tax)}]}, admin, 201)
-    invoice = request('POST', '/api/billing/invoices', {
-        'customerId': customer['id'], 'orderId': order['id'], 'discountType': 'NONE', 'discountValue': 0,
-        'items': [{'productId': 1, 'netWeight': 1, 'ratePerGram': float(subtotal),
-                   'makingChargeType': 'FIXED', 'makingChargeValue': 0}]}, admin, 201)
+    order, invoice = create_bill(request, admin, customer, subtotal)
     check(money(invoice['grandTotal']) == money(order['totalAmount']) == total, 'Bill and order match')
     print(f"Sandbox order {order['id']} | invoice {invoice['id']} | INR {total:.2f}", flush=True)
     paid = Decimal(0)
@@ -62,13 +69,14 @@ def run_demo(schedule, request, check, admin, customer, root, php):
         for _ in range(2):
             request('POST', '/api/payment-gateway/sandbox/webhook', raw=event['body'].encode(),
                     headers={'X-Signature': event['signature']})
+        request('POST', sessions+'/'+key+'/reconcile', token=admin)
         payment = request('GET', '/api/payments/'+str(session['paymentId']), token=admin)
         check(payment['test'] is True and payment['status']=='COMPLETED'
               and money(payment['amount']) == amount, 'Confirmed test receipt')
         paid += amount
         due = total - paid
         inv = request('GET', '/api/billing/invoices/'+str(invoice['id']), token=admin)
-        current = request('GET', '/api/v1/orders/id/'+str(order['id']), token=admin)
+        current = request('GET', '/api/orders/'+str(order['id']), token=admin)
         check(inv['status'] == ('GENERATED' if due else 'PAID'), 'Invoice status')
         check(current['paymentStatus'] == ('PARTIALLY_PAID' if due else 'PAID'), 'Order status')
         ledger = request('GET','/api/payments/invoice/'+str(invoice['id']),token=admin)

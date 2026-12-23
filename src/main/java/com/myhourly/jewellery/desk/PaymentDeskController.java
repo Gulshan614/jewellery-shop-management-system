@@ -105,23 +105,10 @@ public class PaymentDeskController {
     @Transactional
     public InvoiceResponse bill(@PathVariable Long orderId) {
         db.queryForList("select id from orders where id=? for update",orderId);
-        var order=orders.getOrderById(orderId);
-        if(!java.util.EnumSet.of(OrderStatus.PENDING,OrderStatus.CONFIRMED,OrderStatus.READY_FOR_BILLING)
-                .contains(order.getOrderStatus())) throw new BusinessValidationException("Check the order status before billing.");
-        if(order.getItems().isEmpty()) throw new BusinessValidationException("Order has no items.");
-        var items=order.getItems().stream().map(item->{
-            if(item.getQuantity()==null || item.getQuantity()<1) throw new BusinessValidationException("Check item quantity.");
-            var qty=BigDecimal.valueOf(item.getQuantity());
-            return new BillItemRequest(item.getProductId(),item.getNetWeight().multiply(qty),
-                    item.getRatePerGramSnapshot(),MakingChargeType.FIXED,item.getMakingChargeSnapshot().multiply(qty));
-        }).toList();
-        if(order.getOrderStatus()==OrderStatus.PENDING)
-            orders.updateOrderStatus(order.getOrderNumber(),OrderStatus.CONFIRMED);
-        var discount=order.getDiscountAmount()==null ? BigDecimal.ZERO : order.getDiscountAmount();
-        var invoice=billing.createInvoice(new InvoiceCreateRequest(order.getCustomerId(),orderId,items,
-                discount.signum()>0 ? DiscountType.FLAT : DiscountType.NONE,discount));
-        if(invoice.grandTotal().compareTo(order.getTotalAmount())!=0)
-            throw new BusinessValidationException("Order and bill totals differ. Check tax and discounts before billing.");
-        return invoice;
+        var order = orders.getById(orderId);
+        if (order.orderStatus() == OrderStatus.PENDING) {
+            orders.updateStatus(orderId, OrderStatus.CONFIRMED);
+        }
+        return billing.createInvoice(new InvoiceCreateRequest(orderId));
     }
 }

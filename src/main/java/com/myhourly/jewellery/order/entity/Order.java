@@ -1,24 +1,53 @@
 package com.myhourly.jewellery.order.entity;
 
-
 import com.myhourly.jewellery.order.enums.OrderStatus;
 import com.myhourly.jewellery.order.enums.PaymentStatus;
-import jakarta.persistence.*;
+import jakarta.persistence.CascadeType;
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Id;
+import jakarta.persistence.Index;
+import jakarta.persistence.OneToMany;
+import jakarta.persistence.OrderBy;
+import jakarta.persistence.Table;
+import jakarta.persistence.Version;
+import lombok.AccessLevel;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+import org.hibernate.annotations.BatchSize;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
+/**
+ * A customer order. All amounts are calculated by the server (see OrderService) and stored as a
+ * snapshot, so later changes to gold rates or product making charges do not change past orders.
+ * <p>
+ * The customer is referenced by id only, like other cross-module links (inventory.productId,
+ * billing.customerId), so this module does not depend on the customer module's classes.
+ * Column names are read directly by the sales reports module; do not rename them.
+ */
+@Getter
+@NoArgsConstructor(access = AccessLevel.PROTECTED)
 @Entity
-@Table(name = "orders")
+@Table(name = "orders", indexes = {
+        @Index(name = "idx_orders_customer_id", columnList = "customer_id"),
+        @Index(name = "idx_orders_status_created", columnList = "order_status, created_at")
+})
 public class Order {
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @Column(name = "order_number", nullable = false, unique = true, length = 50)
+    @Column(name = "order_number", nullable = false, unique = true, length = 30)
     private String orderNumber;
 
     @Column(name = "customer_id", nullable = false)
@@ -32,184 +61,86 @@ public class Order {
     @Column(name = "payment_status", nullable = false, length = 30)
     private PaymentStatus paymentStatus;
 
-    @Column(precision = 14, scale = 2, nullable = false)
+    @Column(name = "subtotal_amount", nullable = false, precision = 14, scale = 2)
     private BigDecimal subtotalAmount;
 
-    @Column(precision = 14, scale = 2)
+    @Column(name = "discount_amount", nullable = false, precision = 14, scale = 2)
     private BigDecimal discountAmount;
 
-    @Column(precision = 14, scale = 2, nullable = false)
+    @Column(name = "tax_rate_percent", nullable = false, precision = 5, scale = 2)
+    private BigDecimal taxRatePercent;
+
+    @Column(name = "tax_amount", nullable = false, precision = 14, scale = 2)
     private BigDecimal taxAmount;
 
-    @Column(precision = 14, scale = 2, nullable = false)
+    @Column(name = "total_amount", nullable = false, precision = 14, scale = 2)
     private BigDecimal totalAmount;
 
+    @BatchSize(size = 50)
+    @OrderBy("id ASC")
     @OneToMany(mappedBy = "order", cascade = CascadeType.ALL, orphanRemoval = true)
     private List<OrderItem> items = new ArrayList<>();
 
-    @Column(name = "created_by", length = 100)
+    @Column(name = "created_by", nullable = false, length = 100, updatable = false)
     private String createdBy;
 
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
 
-    @Column(name = "updated_at")
+    @Column(name = "updated_by", length = 100)
+    private String updatedBy;
+
+    @Column(name = "updated_at", nullable = false)
     private LocalDateTime updatedAt;
 
-    // Default No-Arg Constructor (Required by JPA/Hibernate)
-    public Order() {
-    }
+    /** Optimistic lock: two people changing the same order at once cannot both win silently. */
+    @Version
+    @Column(name = "version", nullable = false)
+    private Long version;
 
-    // Parameterized Constructor
-    public Order(Long id, String orderNumber, Long customerId, OrderStatus orderStatus,
-                 PaymentStatus paymentStatus, BigDecimal subtotalAmount, BigDecimal discountAmount,
-                 BigDecimal taxAmount, BigDecimal totalAmount, List<OrderItem> items,
-                 String createdBy, LocalDateTime createdAt, LocalDateTime updatedAt) {
-        this.id = id;
+    public Order(String orderNumber, Long customerId, String createdBy, LocalDateTime now) {
         this.orderNumber = orderNumber;
         this.customerId = customerId;
-        this.orderStatus = orderStatus;
-        this.paymentStatus = paymentStatus;
-        this.subtotalAmount = subtotalAmount;
-        this.discountAmount = discountAmount;
-        this.taxAmount = taxAmount;
-        this.totalAmount = totalAmount;
-        this.items = (items != null) ? items : new ArrayList<>();
+        this.orderStatus = OrderStatus.PENDING;
+        this.paymentStatus = PaymentStatus.UNPAID;
         this.createdBy = createdBy;
-        this.createdAt = createdAt;
-        this.updatedAt = updatedAt;
+        this.createdAt = now;
+        this.updatedBy = createdBy;
+        this.updatedAt = now;
     }
 
-    // Helper method to keep bidirectional relationship in sync
     public void addItem(OrderItem item) {
         items.add(item);
-        item.setOrder(this);
-    }
-
-    public void removeItem(OrderItem item) {
-        items.remove(item);
-        item.setOrder(null);
-    }
-
-    @PrePersist
-    protected void onCreate() {
-        this.createdAt = LocalDateTime.now();
-        this.updatedAt = LocalDateTime.now();
-        if (this.paymentStatus == null) {
-            this.paymentStatus = PaymentStatus.UNPAID;
-        }
-        if (this.orderStatus == null) {
-            this.orderStatus = OrderStatus.PENDING;
-        }
-    }
-
-    @PreUpdate
-    protected void onUpdate() {
-        this.updatedAt = LocalDateTime.now();
-    }
-
-    // Getters and Setters
-    public Long getId() {
-        return id;
-    }
-
-    public void setId(Long id) {
-        this.id = id;
-    }
-
-    public String getOrderNumber() {
-        return orderNumber;
-    }
-
-    public void setOrderNumber(String orderNumber) {
-        this.orderNumber = orderNumber;
-    }
-
-    public Long getCustomerId() {
-        return customerId;
-    }
-
-    public void setCustomerId(Long customerId) {
-        this.customerId = customerId;
-    }
-
-    public OrderStatus getOrderStatus() {
-        return orderStatus;
-    }
-
-    public void setOrderStatus(OrderStatus orderStatus) {
-        this.orderStatus = orderStatus;
-    }
-
-    public PaymentStatus getPaymentStatus() {
-        return paymentStatus;
-    }
-
-    public void setPaymentStatus(PaymentStatus paymentStatus) {
-        this.paymentStatus = paymentStatus;
-    }
-
-    public BigDecimal getSubtotalAmount() {
-        return subtotalAmount;
-    }
-
-    public void setSubtotalAmount(BigDecimal subtotalAmount) {
-        this.subtotalAmount = subtotalAmount;
-    }
-
-    public BigDecimal getDiscountAmount() {
-        return discountAmount;
-    }
-
-    public void setDiscountAmount(BigDecimal discountAmount) {
-        this.discountAmount = discountAmount;
-    }
-
-    public BigDecimal getTaxAmount() {
-        return taxAmount;
-    }
-
-    public void setTaxAmount(BigDecimal taxAmount) {
-        this.taxAmount = taxAmount;
-    }
-
-    public BigDecimal getTotalAmount() {
-        return totalAmount;
-    }
-
-    public void setTotalAmount(BigDecimal totalAmount) {
-        this.totalAmount = totalAmount;
+        item.attachTo(this);
     }
 
     public List<OrderItem> getItems() {
-        return items;
+        return Collections.unmodifiableList(items);
     }
 
-    public void setItems(List<OrderItem> items) {
-        this.items = items;
+    public void applyTotals(BigDecimal subtotal, BigDecimal discount, BigDecimal taxRatePercent,
+                            BigDecimal tax, BigDecimal total) {
+        this.subtotalAmount = subtotal;
+        this.discountAmount = discount;
+        this.taxRatePercent = taxRatePercent;
+        this.taxAmount = tax;
+        this.totalAmount = total;
     }
 
-    public String getCreatedBy() {
-        return createdBy;
+    /** Callers must check {@link OrderStatus#canMoveTo} first; this only records the change. */
+    public void changeStatus(OrderStatus status, String user, LocalDateTime now) {
+        this.orderStatus = status;
+        touch(user, now);
     }
 
-    public void setCreatedBy(String createdBy) {
-        this.createdBy = createdBy;
+    /** Callers must check {@link PaymentStatus#canMoveTo} first; this only records the change. */
+    public void changePaymentStatus(PaymentStatus status, String user, LocalDateTime now) {
+        this.paymentStatus = status;
+        touch(user, now);
     }
 
-    public LocalDateTime getCreatedAt() {
-        return createdAt;
-    }
-
-    public void setCreatedAt(LocalDateTime createdAt) {
-        this.createdAt = createdAt;
-    }
-
-    public LocalDateTime getUpdatedAt() {
-        return updatedAt;
-    }
-
-    public void setUpdatedAt(LocalDateTime updatedAt) {
-        this.updatedAt = updatedAt;
+    private void touch(String user, LocalDateTime now) {
+        this.updatedBy = user;
+        this.updatedAt = now;
     }
 }

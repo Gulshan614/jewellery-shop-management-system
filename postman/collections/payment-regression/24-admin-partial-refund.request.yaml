@@ -1,5 +1,5 @@
 $kind: http-request
-name: "Admin partial refund"
+name: "Block partial refund of paid order"
 order: 24000
 method: POST
 url: "{{base_url}}/api/payments/{{second_payment_id}}/refund"
@@ -16,7 +16,4 @@ scripts:
   - type: afterResponse
     language: text/javascript
     code: |-
-      pm.test("HTTP 200", () => pm.response.to.have.status(200));
-      const data = pm.response.json();
-      pm.test("Status is PARTIALLY_REFUNDED", () => pm.expect(data.status).to.eql("PARTIALLY_REFUNDED"));
-      pm.test("refundedAmount is 58.75", () => pm.expect(Number(data.refundedAmount)).to.eql(58.75));
+      pm.test("HTTP 400", () => pm.response.to.have.status(400));

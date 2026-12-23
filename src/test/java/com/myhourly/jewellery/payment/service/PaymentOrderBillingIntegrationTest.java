@@ -11,7 +11,7 @@ import com.myhourly.jewellery.billing.service.InvoiceService;
 import com.myhourly.jewellery.common.exception.BusinessValidationException;
 import com.myhourly.jewellery.order.entity.Order;
 import com.myhourly.jewellery.order.repository.OrderRepository;
-import com.myhourly.jewellery.order.service.impl.OrderPaymentStatusAdapter;
+
 import com.myhourly.jewellery.payment.dto.PaymentRequestDto;
 import com.myhourly.jewellery.payment.enums.PaymentMethod;
 import com.myhourly.jewellery.payment.enums.PaymentStatus;
@@ -41,7 +41,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
-class PaymentOrderBillingIntegrationTest {
+class PaymentOrderBillingIntegrationTest extends com.myhourly.jewellery.payment.support.OrderFixture {
+    @org.springframework.beans.factory.annotation.Value("${INITIAL_ADMIN_EMAIL}") String adminEmail;
+    @org.springframework.beans.factory.annotation.Value("${INITIAL_ADMIN_PASSWORD}") String adminPassword;
     @Autowired PaymentService payments;
     @Autowired PaymentRepository paymentRepository;
     @Autowired InvoiceService invoices;
@@ -68,9 +70,7 @@ class PaymentOrderBillingIntegrationTest {
     @Test
     void loginPaymentAndRefundFlowUpdatesInvoiceAndOrder() throws Exception {
         String login = mvc.perform(post("/api/auth/login").contentType(APPLICATION_JSON)
-                        .content("""
-                                {"email":"admin@example.test","password":"Test-only-password-123"}
-                                """))
+                        .content(json.writeValueAsBytes(java.util.Map.of("email",adminEmail,"password",adminPassword))))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
         String auth = "Bearer " + json.readTree(login).get("accessToken").asText();
         String customer = mvc.perform(post("/api/customers").header("Authorization", auth)
@@ -80,20 +80,17 @@ class PaymentOrderBillingIntegrationTest {
                                 """))
                 .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
         long customerId = json.readTree(customer).get("id").asLong();
-        String order = mvc.perform(post("/api/v1/orders").header("Authorization", auth)
-                        .contentType(APPLICATION_JSON).content("""
-                                {"customerId":%d,"discountAmount":0,"items":[
-                                {"productId":1,"quantity":1,"netWeight":1,"ratePerGramSnapshot":1000,
-                                 "makingChargeSnapshot":0,"taxSnapshot":30}]}
-                                """.formatted(customerId)))
+        String order = mvc.perform(post("/api/orders").header("Authorization",auth)
+                .contentType(APPLICATION_JSON).content("""
+                {"customerId":%d,"items":[{"productId":%d,"quantity":1}]}
+                """.formatted(customerId,stock("1000"))))
                 .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
         long orderId = json.readTree(order).get("id").asLong();
-        String invoice = mvc.perform(post("/api/billing/invoices").header("Authorization", auth)
-                        .contentType(APPLICATION_JSON).content("""
-                                {"customerId":%d,"orderId":%d,"items":[{"productId":1,"netWeight":1,
-                                "ratePerGram":1000,"makingChargeType":"FIXED","makingChargeValue":0}],
-                                "discountType":"NONE","discountValue":0}
-                                """.formatted(customerId, orderId)))
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch("/api/orders/"+orderId+"/status")
+                .header("Authorization",auth).contentType(APPLICATION_JSON).content("{\"status\":\"CONFIRMED\"}"))
+                .andExpect(status().isOk());
+        String invoice = mvc.perform(post("/api/billing/invoices").header("Authorization",auth)
+                .contentType(APPLICATION_JSON).content("{\"orderId\":"+orderId+"}"))
                 .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
         long invoiceId = json.readTree(invoice).get("id").asLong();
         long first = createOverHttp(auth, orderId, "400");
@@ -108,21 +105,20 @@ class PaymentOrderBillingIntegrationTest {
                 .andExpect(status().isOk());
         assertOrderStatus(orderId, "PAID");
         assertEquals(InvoiceStatus.PAID, invoices.getById(invoiceId).status());
-        refundOverHttp(auth, second, "130");
-        assertOrderStatus(orderId, "PARTIALLY_PAID");
-        assertEquals(InvoiceStatus.GENERATED, invoices.getById(invoiceId).status());
-        refundOverHttp(auth, second, "500");
-        refundOverHttp(auth, first, "400");
-        assertOrderStatus(orderId, "REFUNDED");
-        assertEquals(PaymentStatus.REFUNDED, payments.getPaymentById(first).getStatus());
-        assertEquals(PaymentStatus.REFUNDED, payments.getPaymentById(second).getStatus());
+        mvc.perform(post("/api/payments/"+second+"/refund").header("Authorization",auth)
+                .contentType(APPLICATION_JSON).content("{\"amount\":130,\"reason\":\"Partial refund blocked\"}"))
+                .andExpect(status().isBadRequest());
+        assertEquals(0, payments.getPaymentById(second).getRefundedAmount().signum());
+        assertOrderStatus(orderId, "PAID");
+        assertEquals(InvoiceStatus.PAID, invoices.getById(invoiceId).status());
         mvc.perform(get("/api/payments/pending").header("Authorization", auth))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
     }
 
     @Test
     void missingOrderRollsBackConfirmationAndInvoicePaidStatus() {
-        InvoiceResponse invoice = invoiceFor(999999999L);
+        InvoiceResponse invoice = invoiceFor(order().getId());
+        orders.deleteById(invoice.orderId());
         long paymentId = create(invoice.orderId(), "1030", "staff@example.test");
         var error = assertThrows(BusinessValidationException.class, () -> payments.confirmPayment(paymentId));
         assertTrue(error.getMessage().contains("Order not found"));
@@ -197,18 +193,35 @@ class PaymentOrderBillingIntegrationTest {
     }
 
     private InvoiceResponse invoiceFor(Long orderId) {
-        return invoices.createInvoice(new InvoiceCreateRequest(1L, orderId,
-                List.of(new BillItemRequest(1L, BigDecimal.ONE, new BigDecimal("1000"),
-                        MakingChargeType.FIXED, BigDecimal.ZERO)), DiscountType.NONE, BigDecimal.ZERO));
+        return invoices.createInvoice(new InvoiceCreateRequest(orderId));
     }
 
-    private Order order() {
-        Order order = new Order();
-        order.setOrderNumber("TEST-" + UUID.randomUUID());
-        order.setCustomerId(1L);
-        order.setSubtotalAmount(new BigDecimal("1000"));
-        order.setTaxAmount(new BigDecimal("30"));
-        order.setTotalAmount(new BigDecimal("1030"));
-        return orders.save(order);
+    private Order order() { return confirmedOrder("1000"); }
+
+    @Test
+    void salesConfirmRepeatedPartialThenFull() throws Exception {
+        Order order=order();
+        var invoice=invoiceFor(order.getId());
+        for(String amount:List.of("100","200","730")){
+            long id=create(order.getId(),amount,ADMIN);
+            mvc.perform(post("/api/payments/"+id+"/confirm")
+                .with(org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user(ADMIN).roles("SALES_STAFF")))
+                .andExpect(status().isOk());
+        }
+        assertOrderStatus(order.getId(),"PAID");
+        assertEquals(InvoiceStatus.PAID,invoices.getById(invoice.id()).status());
+    }
+
+    @Test
+    void adminFullRefundReopensInvoice() throws Exception {
+        Order order=order();
+        var invoice=invoiceFor(order.getId());
+        long id=create(order.getId(),"1030",ADMIN);
+        payments.confirmPayment(id);
+        mvc.perform(post("/api/payments/"+id+"/refund").contentType(APPLICATION_JSON)
+                .content("{\"amount\":1030,\"reason\":\"Return\"}"))
+                .andExpect(status().isOk());
+        assertOrderStatus(order.getId(),"REFUNDED");
+        assertEquals(InvoiceStatus.GENERATED,invoices.getById(invoice.id()).status());
     }
 }

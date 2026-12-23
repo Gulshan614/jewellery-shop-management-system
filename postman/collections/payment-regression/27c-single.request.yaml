@@ -1,0 +1,16 @@
+$kind: http-request
+name: "Single payment - Confirm order"
+order: 27200
+method: PATCH
+url: "{{base_url}}/api/orders/{{order_id}}/status"
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {"status": "CONFIRMED"}
+scripts:
+  - type: afterResponse
+    language: text/javascript
+    code: |-
+      pm.test("HTTP 200", () => pm.response.to.have.status(200));

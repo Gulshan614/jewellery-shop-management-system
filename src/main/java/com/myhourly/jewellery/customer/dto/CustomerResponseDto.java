@@ -16,4 +16,5 @@ public class CustomerResponseDto {
     private String email;
     private String address;
     private LocalDateTime createdAt;
+    private boolean active;
 }

@@ -2,7 +2,7 @@ $kind: http-request
 name: "Reject additional refund"
 order: 30000
 method: POST
-url: "{{base_url}}/api/payments/{{first_payment_id}}/refund"
+url: "{{base_url}}/api/payments/{{single_payment_id}}/refund"
 headers:
   Content-Type: application/json
 body:

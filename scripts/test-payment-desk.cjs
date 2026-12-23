@@ -21,7 +21,7 @@ const cfg=Object.fromEntries(fs.readFileSync(__dirname+'/../src/test/resources/a
  await p.click('#customerForm button:first-child');
  await p.locator('article').filter({hasText:phone}).getByText('+ Create order',{exact:true}).click();
  console.log('Customer created',phone);
- await p.fill('#qty','2');await p.fill('#rate','5000');await p.fill('#making','50');await p.fill('#discount','100');
+ await p.fill('#qty','2');await p.fill('#discount','100');
  await p.click('#review');
  await p.getByRole('button',{name:'Create order',exact:true}).waitFor();
  assert.match(await p.innerText('#quote'),/10,300/);

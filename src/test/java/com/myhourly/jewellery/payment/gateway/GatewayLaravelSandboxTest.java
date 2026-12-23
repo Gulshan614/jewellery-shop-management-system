@@ -27,7 +27,7 @@ import static org.springframework.http.MediaType.APPLICATION_JSON;
 @ActiveProfiles("test")
 @AutoConfigureMockMvc
 @EnabledIfSystemProperty(named="jms.gateway.acceptance", matches="true")
-class GatewayLaravelSandboxTest {
+class GatewayLaravelSandboxTest extends com.myhourly.jewellery.payment.support.OrderFixture {
     @Autowired GatewayPaymentService gateway;
     @Autowired InvoiceService invoices;
     @Autowired OrderRepository orders;
@@ -43,9 +43,8 @@ class GatewayLaravelSandboxTest {
     @Test void actualLaravelExpiredOutcomePreservesPendingReservation() throws Exception { run("expired","PENDING"); }
     @Test void actualLaravelPendingOutcomeRemainsPending() throws Exception { run("pending","PENDING"); }
     private void run(String outcome,String expected) throws Exception {
-        Order order=new Order();order.setOrderNumber("LARAVEL-"+UUID.randomUUID());order.setCustomerId(1L);
-        order.setSubtotalAmount(new BigDecimal("100"));order.setTaxAmount(new BigDecimal("3"));order.setTotalAmount(new BigDecimal("103"));orders.save(order);
-        var invoice=invoices.createInvoice(new InvoiceCreateRequest(1L,order.getId(),List.of(new BillItemRequest(1L,BigDecimal.ONE,new BigDecimal("100"),MakingChargeType.FIXED,BigDecimal.ZERO)),DiscountType.NONE,BigDecimal.ZERO));
+        Order order=confirmedOrder("100");
+        var invoice=invoices.createInvoice(new InvoiceCreateRequest(order.getId()));
         var session=gateway.start(UUID.randomUUID(),order.getId(),new BigDecimal("103"),"staff@example.test");
         assertTrue(session.gatewayOrderId().startsWith("TST"));
         assertTrue(session.paymentUrl().contains("/sandbox/pay/"));

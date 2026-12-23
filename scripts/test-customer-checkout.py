@@ -27,16 +27,18 @@ def jms(path,body=None):
 def create(subtotal,tax):
     customer=jms('customers',dict(name='Checkout Demo',phone='9'+str(uuid.uuid4().int%1000000000).zfill(9),
         email=uuid.uuid4().hex+'@example.test',address='Sandbox only'))
-    order=jms('v1/orders',dict(customerId=customer['id'],discountAmount=0,createdBy='Sandbox',
-        items=[dict(productId=1,quantity=1,netWeight=1,ratePerGramSnapshot=subtotal,makingChargeSnapshot=0,taxSnapshot=tax)]))
+    from sandbox_receipts import order_body
+    order=jms('orders',order_body(jms('products?active=true&size=100'),customer,subtotal))
     invoice=jms(desk+'orders/'+str(order['id'])+'/bill',{})
     return order['id'],invoice['id']
 
+session_ids={}
 def checkout(order,invoice,amount):
     session=jms(sessions,dict(requestId=str(uuid.uuid4()),orderId=order,invoiceId=invoice,amount=amount))
     url=session['paymentUrl']
     assert session['test'] and urlsplit(url).netloc=='127.0.0.1:8090'
     assert re.fullmatch(r'http://127\.0\.0\.1:8090/sandbox/pay/TST[A-Z0-9]{16}',url)
+    session_ids[url]=session['requestId']
     return url
 
 def page(url):
@@ -59,21 +61,23 @@ if __name__=='__main__':
     assert send(ref)['status']=='paid'
     assert call(url+'/progress')['reference']==ref
     print('Test QR, wrong reference, valid reference, retry and receipt verified.',flush=True)
+    jms(sessions+'/'+session_ids[url]+'/reconcile',{})
     for _ in range(40):
         entries=jms(desk+'history/'+str(invoice))
         assert len(entries)==1
         if entries[0]['status']=='COMPLETED': break
         time.sleep(4)
     assert entries[0]['status']=='COMPLETED'
-    assert jms('v1/orders/id/'+str(order))['paymentStatus']=='PARTIALLY_PAID'
+    assert jms('orders/'+str(order))['paymentStatus']=='PARTIALLY_PAID'
     print('Automatic JMS partial payment verified without manual confirmation.',flush=True)
     url=checkout(order,invoice,100)
     send,ref=page(url)
     assert send(ref)['status']=='paid'
+    jms(sessions+'/'+session_ids[url]+'/reconcile',{})
     for _ in range(40):
         if jms('billing/invoices/'+str(invoice))['status']=='PAID': break
         time.sleep(4)
-    assert jms('v1/orders/id/'+str(order))['paymentStatus']=='PAID'
+    assert jms('orders/'+str(order))['paymentStatus']=='PAID'
     assert jms('billing/invoices/'+str(invoice))['status']=='PAID'
     entries=jms(desk+'history/'+str(invoice))
     assert len(entries)==2 and all(r['status']=='COMPLETED' for r in entries)

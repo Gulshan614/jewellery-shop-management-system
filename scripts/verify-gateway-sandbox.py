@@ -58,8 +58,8 @@ if sys.argv[1:]:
     raise SystemExit(0)
 
 for outcome, expected in [('success', 'COMPLETED'), ('failed', 'FAILED'), ('expired', 'PENDING')]:
-    order = request('POST', '/api/v1/orders', {'customerId': customer['id'], 'discountAmount': 0, 'items': [{'productId': 1, 'quantity': 1, 'netWeight': 1, 'ratePerGramSnapshot': 100, 'makingChargeSnapshot': 0, 'taxSnapshot': 3}]}, admin, 201)
-    invoice = request('POST', '/api/billing/invoices', {'customerId': customer['id'], 'orderId': order['id'], 'items': [{'productId': 1, 'netWeight': 1, 'ratePerGram': 100, 'makingChargeType': 'FIXED', 'makingChargeValue': 0}], 'discountType': 'NONE', 'discountValue': 0}, admin, 201)
+    from sandbox_receipts import create_bill
+    order, invoice = create_bill(request, admin, customer, 100)
     body = {'requestId': str(uuid.uuid4()), 'orderId': order['id'], 'amount': 103}
     session = request('POST', '/api/payment-gateway/sandbox/sessions', body, admin)
     check(session['test'] is True and session['paymentStatus'] == 'PENDING', outcome + ': sandbox pending payment')
@@ -75,15 +75,15 @@ for outcome, expected in [('success', 'COMPLETED'), ('failed', 'FAILED'), ('expi
     request('POST', path, raw=event['body'].encode(), expected=401)
     for _ in range(2):
         request('POST', path, raw=event['body'].encode(), headers={'X-Signature': event['signature']})
-    result = request('GET', '/api/payment-gateway/sandbox/sessions/' + body['requestId'], token=admin)
-    check(result['paymentStatus'] == expected, outcome + ': signed callback updates local payment')
+    result = request('POST', '/api/payment-gateway/sandbox/sessions/' + body['requestId'] + '/reconcile', token=admin)
+    check(result['paymentStatus'] == expected, outcome + ': signed callback and authenticated reconciliation')
     payment = request('GET', '/api/payments/' + str(session['paymentId']), token=admin)
     check(payment['test'] is True, outcome + ': normal Payment response is explicitly marked test')
     result = request('POST', '/api/payment-gateway/sandbox/sessions/' + body['requestId'] + '/reconcile', token=admin)
     check(result['paymentStatus'] == expected, outcome + ': reconciliation preserves state')
     invoice_result = request('GET', '/api/billing/invoices/' + str(invoice['id']), token=admin)
     check(invoice_result['status'] == ('PAID' if outcome == 'success' else 'GENERATED'), outcome + ': invoice state is correct')
-    order_result = request('GET', '/api/v1/orders/id/' + str(order['id']), token=admin)
+    order_result = request('GET', '/api/orders/' + str(order['id']), token=admin)
     check(order_result['paymentStatus'] == ('PAID' if outcome == 'success' else 'UNPAID'), outcome + ': Order payment state is correct')
     if outcome == 'success':
         request('POST', '/api/payments/' + str(session['paymentId']) + '/refund', {'amount': 1, 'reason': 'Sandbox is not a bank refund'}, admin, 400)

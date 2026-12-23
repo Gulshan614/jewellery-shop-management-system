@@ -4,6 +4,7 @@ package com.myhourly.jewellery.customer.controller;
 import com.myhourly.jewellery.customer.dto.CustomerRequestDto;
 import com.myhourly.jewellery.customer.dto.CustomerResponseDto;
 import com.myhourly.jewellery.customer.service.CustomerService;
+import org.springframework.security.access.prepost.PreAuthorize;
 
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
@@ -23,6 +24,8 @@ public class CustomerController {
     }
 
     // 1. Create Customer
+
+    @PreAuthorize("hasAnyRole('ADMIN', 'SALES_STAFF')")
     @PostMapping
     public ResponseEntity<CustomerResponseDto> createCustomer(
             @Valid @RequestBody CustomerRequestDto request) {
@@ -34,6 +37,7 @@ public class CustomerController {
     }
 
     // 2. Get Customer By ID
+    @PreAuthorize("hasAnyRole('ADMIN', 'SALES_STAFF')")
     @GetMapping("/{id}")
     public ResponseEntity<CustomerResponseDto> getCustomerById(
             @PathVariable Long id) {
@@ -45,6 +49,7 @@ public class CustomerController {
     }
 
     // 3. Get All Customers
+    @PreAuthorize("hasAnyRole('ADMIN', 'SALES_STAFF')")
     @GetMapping
     public ResponseEntity<List<CustomerResponseDto>> getAllCustomers() {
 
@@ -55,6 +60,7 @@ public class CustomerController {
     }
 
     // 4. Update Customer
+    @PreAuthorize("hasAnyRole('ADMIN', 'SALES_STAFF')")
     @PutMapping("/{id}")
     public ResponseEntity<CustomerResponseDto> updateCustomer(
             @PathVariable Long id,
@@ -66,12 +72,22 @@ public class CustomerController {
         return ResponseEntity.ok(response);
     }
 
-    // 5. Delete Customer
-    @DeleteMapping("/{id}")
-    public ResponseEntity<Void> deleteCustomer(
-            @PathVariable Long id) {
+    // Deactivate Customer
+    @PreAuthorize("hasRole('ADMIN')")
+    @PatchMapping("/{id}/deactivate")
+    public ResponseEntity<Void> deactivateCustomer(@PathVariable Long id) {
 
-        customerService.deleteCustomer(id);
+        customerService.deactivateCustomer(id);
+
+        return ResponseEntity.noContent().build();
+    }
+
+    // Reactivate Customer
+    @PreAuthorize("hasRole('ADMIN')")
+    @PatchMapping("/{id}/activate")
+    public ResponseEntity<Void> activateCustomer(@PathVariable Long id) {
+
+        customerService.activateCustomer(id);
 
         return ResponseEntity.noContent().build();
     }

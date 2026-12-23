@@ -8,21 +8,7 @@ headers:
 body:
   type: json
   content: |-
-    {
-      "customerId": {{customer_id}},
-      "orderId": {{order_id}},
-      "items": [
-        {
-          "productId": {{product_id}},
-          "netWeight": 1.125,
-          "ratePerGram": 1000,
-          "makingChargeType": "FIXED",
-          "makingChargeValue": 0
-        }
-      ],
-      "discountType": "NONE",
-      "discountValue": 0
-    }
+    {"orderId": {{order_id}}}
 scripts:
   - type: afterResponse
     language: text/javascript
@@ -33,4 +19,4 @@ scripts:
       if (pm.response.code === 201) pm.variables.set("invoice_id", data.id);
       pm.test("Status is GENERATED", () => pm.expect(data.status).to.eql("GENERATED"));
       pm.test("grandTotal is 1158.75", () => pm.expect(Number(data.grandTotal)).to.eql(1158.75));
-      pm.test("Three-decimal weight is preserved", () => pm.expect(Number(data.items[0].netWeight)).to.eql(1.125));
+      pm.test("Three-decimal weight is preserved", () => pm.expect(Number(data.items[0].netWeight)).to.eql(0.225));

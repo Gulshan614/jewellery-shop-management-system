@@ -1,9 +1,5 @@
 package com.myhourly.jewellery.billing.service;
 
-import com.myhourly.jewellery.billing.dto.BillCalculationRequest;
-import com.myhourly.jewellery.billing.dto.BillCalculationResponse;
-import com.myhourly.jewellery.billing.dto.BillItemRequest;
-import com.myhourly.jewellery.billing.dto.BillItemResponse;
 import com.myhourly.jewellery.billing.dto.InvoiceCreateRequest;
 import com.myhourly.jewellery.billing.dto.InvoiceItemResponse;
 import com.myhourly.jewellery.billing.dto.InvoiceResponse;
@@ -14,8 +10,19 @@ import com.myhourly.jewellery.billing.repository.InvoiceRepository;
 import com.myhourly.jewellery.common.exception.BusinessValidationException;
 import com.myhourly.jewellery.common.exception.DuplicateResourceException;
 import com.myhourly.jewellery.common.exception.ResourceNotFoundException;
+import com.myhourly.jewellery.customer.dto.CustomerResponseDto;
+import com.myhourly.jewellery.customer.service.CustomerService;
+import com.myhourly.jewellery.order.dto.OrderItemResponse;
+import com.myhourly.jewellery.order.dto.OrderResponse;
+import com.myhourly.jewellery.order.enums.OrderStatus;
+import com.myhourly.jewellery.order.service.OrderService;
+import java.math.BigDecimal;
+import java.util.EnumSet;
 import java.util.List;
+import java.util.Set;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -25,45 +32,102 @@ public class InvoiceService {
 
     private static final String INVOICE_NUMBER_FORMAT = "INV-%06d";
 
-    private final BillingCalculatorService calculator;
+    private static final Set<OrderStatus> INVOICEABLE_ORDER_STATUSES =
+            EnumSet.of(OrderStatus.CONFIRMED, OrderStatus.READY_FOR_BILLING);
+
     private final InvoiceRepository repository;
     private final ObjectProvider<InvoiceCancellationCheck> cancellationChecks;
+    private final OrderService orderService;
+    private final CustomerService customerService;
 
-    public InvoiceService(BillingCalculatorService calculator, InvoiceRepository repository,
-                          ObjectProvider<InvoiceCancellationCheck> cancellationChecks) {
-        this.calculator = calculator;
+    public InvoiceService(InvoiceRepository repository,
+                          ObjectProvider<InvoiceCancellationCheck> cancellationChecks,
+                          OrderService orderService, CustomerService customerService) {
         this.repository = repository;
         this.cancellationChecks = cancellationChecks;
+        this.orderService = orderService;
+        this.customerService = customerService;
     }
 
+    /**
+     * Creates the invoice for an order. Everything comes from the order and its customer, never from
+     * the client. The invoice copies the order's own amounts, because the Order module already prices
+     * the order with the same billing.tax.rate-percent. Nothing is written back to the order.
+     * Checks run in this order: the order exists, its status is invoiceable, the customer exists,
+     * no active invoice exists for the order, and the order's amounts add up.
+     * The unique active_order_id column is the final guard when two requests arrive at the same moment.
+     */
     @Transactional
     public InvoiceResponse createInvoice(InvoiceCreateRequest request) {
-        // Order and customer verification will be added here once those modules are available.
-        if (request.orderId() != null
-                && repository.existsByOrderIdAndStatusNot(request.orderId(), InvoiceStatus.CANCELLED)) {
+        OrderResponse order = orderService.getById(request.orderId());
+        assertInvoiceable(order);
+        CustomerResponseDto customer = customerService.getCustomerById(order.customerId());
+        if (repository.existsByOrderIdAndStatusNot(order.id(), InvoiceStatus.CANCELLED)) {
             throw new DuplicateResourceException(
-                    "An active invoice already exists for order " + request.orderId());
+                    "An active invoice already exists for order " + order.id());
         }
+        assertAmountsAddUp(order);
 
-        BillCalculationResponse calc = calculator.calculate(new BillCalculationRequest(
-                request.items(), request.discountType(), request.discountValue()));
+        BigDecimal taxable = order.subtotalAmount().subtract(order.discountAmount());
 
         // The invoice number is derived from the database-generated id, so it is left
         // null here and assigned below, inside the same transaction.
-        Invoice invoice = new Invoice(null, request.customerId(),
-                request.orderId(), calc.subtotal(), calc.discount(), calc.taxableAmount(),
-                calc.tax(), calc.grandTotal());
+        Invoice invoice = new Invoice(null, order.customerId(), order.id(),
+                order.subtotalAmount(), order.discountAmount(), taxable,
+                order.taxAmount(), order.totalAmount());
+        invoice.assignCustomerSnapshot(customer.getName(), customer.getPhone(),
+                customer.getEmail(), customer.getAddress());
 
-        for (int i = 0; i < request.items().size(); i++) {
-            BillItemRequest in = request.items().get(i);
-            BillItemResponse line = calc.items().get(i);
-            invoice.addItem(new InvoiceItem(in.productId(), in.netWeight(), in.ratePerGram(),
-                    line.metalValue(), line.makingCharge(), line.lineTotal()));
+        for (OrderItemResponse line : order.items()) {
+            // The order stores metal value and making charge per piece. The invoice line keeps the
+            // weight and rate of one piece, and the metal value and making charge of all pieces.
+            BigDecimal quantity = BigDecimal.valueOf(line.quantity());
+            invoice.addItem(new InvoiceItem(line.productId(), line.quantity(), line.netWeight(),
+                    line.ratePerGram(), line.metalValue().multiply(quantity),
+                    line.makingCharge().multiply(quantity), line.lineTotal()));
         }
 
-        Invoice saved = repository.saveAndFlush(invoice);
+        Invoice saved;
+        try {
+            saved = repository.saveAndFlush(invoice);
+        } catch (DataIntegrityViolationException ex) {
+            // The check above passed, but another request saved an active invoice for this order first.
+            throw new DuplicateResourceException("An active invoice already exists for order "
+                    + order.id() + " (created by another request at the same time)");
+        }
         saved.assignInvoiceNumber(String.format(INVOICE_NUMBER_FORMAT, saved.getId()));
         return toResponse(saved);
+    }
+
+    private void assertInvoiceable(OrderResponse order) {
+        if (!INVOICEABLE_ORDER_STATUSES.contains(order.orderStatus())) {
+            throw new BusinessValidationException("Order " + order.id() + " has status "
+                    + order.orderStatus()
+                    + " and cannot be invoiced. Only CONFIRMED or READY_FOR_BILLING orders can be invoiced");
+        }
+    }
+
+    /** Refuses an order whose own numbers do not add up, so a bad order can never produce a bad invoice. */
+    private void assertAmountsAddUp(OrderResponse order) {
+        List<OrderItemResponse> lines = order.items();
+        if (lines == null || lines.isEmpty()) {
+            throw new BusinessValidationException("Order " + order.id() + " has no items to invoice");
+        }
+        BigDecimal linesTotal = BigDecimal.ZERO;
+        for (OrderItemResponse line : lines) {
+            if (line.quantity() < 1) {
+                throw new BusinessValidationException(
+                        "Order " + order.id() + " has an item with a quantity below 1");
+            }
+            linesTotal = linesTotal.add(line.lineTotal());
+        }
+        BigDecimal taxable = order.subtotalAmount().subtract(order.discountAmount());
+        boolean linesMatch = linesTotal.compareTo(order.subtotalAmount()) == 0;
+        boolean totalMatches = taxable.add(order.taxAmount()).compareTo(order.totalAmount()) == 0;
+        if (!linesMatch || !totalMatches) {
+            throw new BusinessValidationException(
+                    "Order " + order.id() + " has amounts that do not add up and cannot be invoiced");
+        }
     }
 
     @Transactional(readOnly = true)
@@ -101,7 +165,14 @@ public class InvoiceService {
         return toResponse(findForUpdate(id));
     }
 
-    /** GENERATED to PAID or CANCELLED. Cancelling runs every registered cancellation check. */
+    /**
+     * GENERATED to PAID or CANCELLED. ADMIN may set any valid status, SALES_STAFF only PAID.
+     * Safe to repeat: when the invoice already has the requested status, it is returned unchanged
+     * and nothing runs again (a second cancel does not repeat the payment check).
+     * Cancelling runs every registered cancellation check.
+     */
+    @PreAuthorize("hasRole('ADMIN') or (hasRole('SALES_STAFF') "
+            + "and #newStatus == T(com.myhourly.jewellery.billing.enums.InvoiceStatus).PAID)")
     @Transactional
     public InvoiceResponse updateStatus(Long id, InvoiceStatus newStatus) {
         if (newStatus == InvoiceStatus.GENERATED) {
@@ -109,6 +180,9 @@ public class InvoiceService {
                     "An invoice can only be set back to GENERATED through the refund flow");
         }
         Invoice invoice = findForUpdate(id);
+        if (invoice.getStatus() == newStatus) {
+            return toResponse(invoice);
+        }
         if (newStatus == InvoiceStatus.CANCELLED) {
             InvoiceResponse current = toResponse(invoice);
             cancellationChecks.orderedStream().forEach(check -> check.assertCanCancel(current));
@@ -117,10 +191,17 @@ public class InvoiceService {
         return toResponse(invoice);
     }
 
-    /** For the Payment module: PAID back to GENERATED after a refund drops the net paid amount. */
+    /**
+     * For the Payment module: PAID back to GENERATED after a refund drops the net paid amount.
+     * ADMIN only. Safe to repeat: an invoice that is already GENERATED is returned unchanged.
+     */
+    @PreAuthorize("hasRole('ADMIN')")
     @Transactional
     public InvoiceResponse markUnpaid(Long id) {
         Invoice invoice = findForUpdate(id);
+        if (invoice.getStatus() == InvoiceStatus.GENERATED) {
+            return toResponse(invoice);
+        }
         invoice.changeStatus(InvoiceStatus.GENERATED);
         return toResponse(invoice);
     }
@@ -132,12 +213,14 @@ public class InvoiceService {
 
     private InvoiceResponse toResponse(Invoice invoice) {
         List<InvoiceItemResponse> items = invoice.getItems().stream()
-                .map(i -> new InvoiceItemResponse(i.getProductId(), i.getNetWeight(),
+                .map(i -> new InvoiceItemResponse(i.getProductId(), i.getQuantity(), i.getNetWeight(),
                         i.getRatePerGram(), i.getMetalValue(), i.getMakingCharge(), i.getLineTotal()))
                 .toList();
         return new InvoiceResponse(invoice.getId(), invoice.getInvoiceNumber(),
                 invoice.getCustomerId(), invoice.getOrderId(), invoice.getStatus(),
                 invoice.getCreatedAt(), items, invoice.getSubtotal(), invoice.getDiscountAmount(),
-                invoice.getTaxableAmount(), invoice.getTaxAmount(), invoice.getGrandTotal());
+                invoice.getTaxableAmount(), invoice.getTaxAmount(), invoice.getGrandTotal(),
+                invoice.getCustomerName(), invoice.getCustomerPhone(),
+                invoice.getCustomerEmail(), invoice.getCustomerAddress());
     }
 }

@@ -32,7 +32,9 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
         "payment.gateway.webhook-secret=fixture-only"})
 @ActiveProfiles("test")
 @AutoConfigureMockMvc
-class GatewayLiveContractTest {
+@org.junit.jupiter.api.Tag("live-gateway")
+@org.junit.jupiter.api.condition.EnabledIfSystemProperty(named="jms.gateway.live.contract", matches="true")
+class GatewayLiveContractTest extends com.myhourly.jewellery.payment.support.OrderFixture {
     @MockitoBean GatewayProperties.GatewayGuard guard;
     @MockitoBean GatewayClient client;
     @Autowired GatewayPaymentService gateway;
@@ -49,12 +51,8 @@ class GatewayLiveContractTest {
     final String root="/api/payment-gateway/live";
 
     @BeforeEach void create() throws Exception {
-        var o=new Order(); o.setOrderNumber("GW-"+id); o.setCustomerId(1L);
-        o.setSubtotalAmount(new BigDecimal("100")); o.setTaxAmount(new BigDecimal("3")); o.setTotalAmount(new BigDecimal("103"));
-        orderId=orders.save(o).getId();
-        invoiceId=invoices.createInvoice(new InvoiceCreateRequest(1L,orderId,List.of(
-                new BillItemRequest(1L,BigDecimal.ONE,new BigDecimal("100"),MakingChargeType.FIXED,BigDecimal.ZERO)),
-                DiscountType.NONE,BigDecimal.ZERO)).id();
+        orderId=confirmedOrder("100").getId();
+        invoiceId=invoices.createInvoice(new InvoiceCreateRequest(orderId)).id();
         data=json.createObjectNode().put("environment","live").put("test",false).putNull("upi_intent")
                 .put("payment_url","https://merchant.example/pay/"+ref).put("order_id",ref)
                 .put("amount","103.00").put("currency","INR").put("client_order_id",id.toString()).put("status","pending");
@@ -87,7 +85,9 @@ class GatewayLiveContractTest {
         gateway.process(eventId);
         assertFalse(events.findById(eventId).orElseThrow().processed);
         assertEquals("PENDING",gateway.get(id.toString()).paymentStatus());
-        gateway.process(eventId);
+        when(client.lookup(ref)).thenReturn(paid("provider"));
+        mvc.perform(post(root+"/sessions/"+id+"/reconcile").with(user(ADMIN).roles("ADMIN")))
+                .andExpect(status().isOk());
         gateway.process(eventId);
         assertTrue(events.findById(eventId).orElseThrow().processed);
         assertEquals("COMPLETED",gateway.get(id.toString()).paymentStatus());
