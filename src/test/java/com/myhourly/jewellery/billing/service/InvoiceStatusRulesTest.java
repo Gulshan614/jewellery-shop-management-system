@@ -1,13 +1,12 @@
 package com.myhourly.jewellery.billing.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.never;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.myhourly.jewellery.billing.dto.InvoiceResponse;
@@ -17,7 +16,6 @@ import com.myhourly.jewellery.billing.repository.InvoiceRepository;
 import com.myhourly.jewellery.common.exception.BusinessValidationException;
 import com.myhourly.jewellery.customer.service.CustomerService;
 import com.myhourly.jewellery.order.service.OrderService;
-import java.lang.reflect.Method;
 import java.math.BigDecimal;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
@@ -121,30 +119,18 @@ class InvoiceStatusRulesTest {
                 () -> service.updateStatus(11L, InvoiceStatus.PAID));
     }
 
-    // ---------- role rules on the service methods ----------
-
-    private String ruleOf(String method, Class<?>... parameterTypes) throws NoSuchMethodException {
-        Method found = InvoiceService.class.getMethod(method, parameterTypes);
-        PreAuthorize annotation = found.getAnnotation(PreAuthorize.class);
-        assertNotNull(annotation, method + " needs a @PreAuthorize rule");
-        return annotation.value();
-    }
+    // ---------- no role rule on the service methods ----------
 
     @Test
-    void updateStatusAllowsAdminAnyStatusAndStaffOnlyPaid() throws NoSuchMethodException {
-        String rule = ruleOf("updateStatus", Long.class, InvoiceStatus.class);
-
-        assertTrue(rule.contains("hasRole('ADMIN')"));
-        assertTrue(rule.contains("hasRole('SALES_STAFF')"));
-        assertTrue(rule.contains("#newStatus"));
-        assertTrue(rule.contains("InvoiceStatus).PAID"));
-        assertTrue(!rule.contains("CANCELLED"));
-    }
-
-    @Test
-    void markUnpaidIsAdminOnly() throws NoSuchMethodException {
-        String rule = ruleOf("markUnpaid", Long.class);
-
-        assertEquals("hasRole('ADMIN')", rule);
+    void serviceMethodsHaveNoRoleRuleBecausePaymentCallsThemWithoutALoggedInUser()
+            throws NoSuchMethodException {
+        // The payment gateway webhook and the scheduled reconcile job have no user. Roles are
+        // enforced at the entry points (InvoiceController and Payment's controllers) instead.
+        assertNull(InvoiceService.class
+                .getMethod("updateStatus", Long.class, InvoiceStatus.class)
+                .getAnnotation(PreAuthorize.class));
+        assertNull(InvoiceService.class
+                .getMethod("markUnpaid", Long.class)
+                .getAnnotation(PreAuthorize.class));
     }
 }

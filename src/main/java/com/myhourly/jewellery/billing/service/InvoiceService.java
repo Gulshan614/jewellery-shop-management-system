@@ -22,7 +22,6 @@ import java.util.List;
 import java.util.Set;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.dao.DataIntegrityViolationException;
-import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -166,13 +165,15 @@ public class InvoiceService {
     }
 
     /**
-     * GENERATED to PAID or CANCELLED. ADMIN may set any valid status, SALES_STAFF only PAID.
-     * Safe to repeat: when the invoice already has the requested status, it is returned unchanged
-     * and nothing runs again (a second cancel does not repeat the payment check).
-     * Cancelling runs every registered cancellation check.
+     * GENERATED to PAID or CANCELLED. Safe to repeat: when the invoice already has the requested
+     * status, it is returned unchanged and nothing runs again (a second cancel does not repeat the
+     * payment check). Cancelling runs every registered cancellation check.
+     * <p>
+     * There is deliberately no role check here. Payment calls this method from paths that have no
+     * logged-in user (the public gateway webhook and the scheduled reconcile job). Who may call it
+     * from outside is decided at the entry points: the PATCH endpoint in InvoiceController is
+     * ADMIN only and accepts CANCELLED only, and Payment's own controllers protect its endpoints.
      */
-    @PreAuthorize("hasRole('ADMIN') or (hasRole('SALES_STAFF') "
-            + "and #newStatus == T(com.myhourly.jewellery.billing.enums.InvoiceStatus).PAID)")
     @Transactional
     public InvoiceResponse updateStatus(Long id, InvoiceStatus newStatus) {
         if (newStatus == InvoiceStatus.GENERATED) {
@@ -193,9 +194,10 @@ public class InvoiceService {
 
     /**
      * For the Payment module: PAID back to GENERATED after a refund drops the net paid amount.
-     * ADMIN only. Safe to repeat: an invoice that is already GENERATED is returned unchanged.
+     * Not exposed over REST. Safe to repeat: an invoice that is already GENERATED is returned
+     * unchanged. No role check here, for the same reason as updateStatus: the caller is Payment,
+     * and Payment's refund endpoint decides who may refund (ADMIN only).
      */
-    @PreAuthorize("hasRole('ADMIN')")
     @Transactional
     public InvoiceResponse markUnpaid(Long id) {
         Invoice invoice = findForUpdate(id);

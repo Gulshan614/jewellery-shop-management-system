@@ -105,9 +105,10 @@ Limits: `netWeight` is greater than 0. `ratePerGram` is greater than 0. `makingC
 | PAID | GENERATED | Payment module, after a refund drops the net paid below the grand total (`markUnpaid`) |
 
 Everything else is rejected with 400. This includes PAID to CANCELLED (refund first) and any change from CANCELLED.
-**Repeat-safe and role-protected:**
+**Repeat-safe:**
 - Sending the status an invoice already has returns the invoice unchanged and does nothing else. A second cancel does not run the payment check again. `markUnpaid` on an invoice that is already GENERATED also returns it unchanged. Invalid moves (PAID to CANCELLED, or any change from CANCELLED) still return 400.
-- `updateStatus`: ADMIN may set any valid status, SALES_STAFF only PAID. `markUnpaid`: ADMIN only. The rules are in the service, so Payment's direct calls are protected too. Payment must call them with a logged-in user.
+
+**Who may change the status:** the PATCH endpoint is ADMIN only and accepts CANCELLED only. `updateStatus` and `markUnpaid` have no role check inside `InvoiceService`, because Payment calls them from the public gateway webhook and the scheduled reconcile job, which run without a logged-in user. Who may confirm or refund is decided by Payment's own controllers (refund is ADMIN only). `markUnpaid` is not exposed over REST.
 
 **Planned:**
 - A listener for an order that is cancelled after invoicing (see section 10).
@@ -123,6 +124,7 @@ Payment calls `InvoiceService` in-process. Billing never calls Payment.
 - `markUnpaid` (PAID to GENERATED, not exposed over REST)
 
 Payment adds up the successful payments and calls Billing to mark the invoice PAID when the total reaches the invoice grand total. Cancelling goes through the interface `InvoiceCancellationCheck`, which Billing defines and Payment implements (it blocks cancelling when payments exist). This keeps Billing independent of Payment.
+Payment calls `updateStatus` and `markUnpaid` from its REST endpoints and also from paths with no logged-in user (the gateway webhook and the scheduled reconcile job), so these two methods do not check roles themselves.
 
 ## 8. Errors
 
