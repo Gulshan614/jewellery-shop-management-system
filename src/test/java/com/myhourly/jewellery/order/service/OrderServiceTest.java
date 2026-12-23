@@ -385,6 +385,70 @@ class OrderServiceTest {
                 .isEqualTo(PaymentStatus.REFUNDED);
     }
 
+    @Test
+    void partialRefundOfAPaidOrderMovesItBackToPartiallyPaid() {
+        Order order = existingOrder(OrderStatus.CONFIRMED);
+        order.changePaymentStatus(PaymentStatus.PAID, USER, NOW);
+        when(orderRepository.findById(5L)).thenReturn(Optional.of(order));
+
+        assertThat(service.updatePaymentStatus(5L, PaymentStatus.PARTIALLY_PAID).paymentStatus())
+                .isEqualTo(PaymentStatus.PARTIALLY_PAID);
+    }
+
+    // ------------------------------------------------------------------ payment, no logged-in user
+
+    @Test
+    void systemUpdateNeedsNoLoggedInUserAndIsAuditedAsTheSystem() {
+        SecurityContextHolder.clearContext();
+        Order order = existingOrder(OrderStatus.CONFIRMED);
+        when(orderRepository.findById(5L)).thenReturn(Optional.of(order));
+
+        assertThat(service.updatePaymentStatusFromSystem(5L, PaymentStatus.PAID, "payment-gateway").paymentStatus())
+                .isEqualTo(PaymentStatus.PAID);
+
+        assertThat(order.getUpdatedBy()).isEqualTo("system:payment-gateway");
+        verify(auditService).logSystem(eq(AuditAction.ORDER_PAYMENT_STATUS_CHANGED), eq("ORDER"), eq(5L),
+                eq("ORD-20261218-ABCDEFGH payment UNPAID -> PAID"), eq("payment-gateway"));
+        verify(auditService, never()).log(any(), any(), any(), any());
+    }
+
+    @Test
+    void userUpdateStillFailsWithoutALoggedInUser() {
+        SecurityContextHolder.clearContext();
+        when(orderRepository.findById(5L)).thenReturn(Optional.of(existingOrder(OrderStatus.CONFIRMED)));
+
+        assertThatThrownBy(() -> service.updatePaymentStatus(5L, PaymentStatus.PAID))
+                .isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
+    void systemUpdateFollowsTheSameRules() {
+        SecurityContextHolder.clearContext();
+        when(orderRepository.findById(5L)).thenReturn(Optional.of(existingOrder(OrderStatus.CONFIRMED)));
+        assertThatThrownBy(() -> service.updatePaymentStatusFromSystem(5L, PaymentStatus.REFUNDED, "payment-gateway"))
+                .isInstanceOf(BusinessValidationException.class);
+        assertThatThrownBy(() -> service.updatePaymentStatusFromSystem(5L, PaymentStatus.UNPAID, "payment-gateway"))
+                .isInstanceOf(BusinessValidationException.class);
+
+        Order cancelled = existingOrder(OrderStatus.PENDING);
+        cancelled.changePaymentStatus(PaymentStatus.PARTIALLY_PAID, USER, NOW);
+        cancelled.changeStatus(OrderStatus.CANCELLED, USER, NOW);
+        when(orderRepository.findById(6L)).thenReturn(Optional.of(cancelled));
+        assertThatThrownBy(() -> service.updatePaymentStatusFromSystem(6L, PaymentStatus.PAID, "payment-gateway"))
+                .isInstanceOf(BusinessValidationException.class)
+                .hasMessageContaining("only a refund");
+        verify(auditService, never()).logSystem(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void systemUpdateRejectsAnInvalidSourceBeforeTouchingTheOrder() {
+        for (String bad : new String[] {null, "", "Payment Gateway", "system:x", "a".repeat(41)}) {
+            assertThatThrownBy(() -> service.updatePaymentStatusFromSystem(5L, PaymentStatus.PAID, bad))
+                    .isInstanceOf(IllegalArgumentException.class);
+        }
+        verify(orderRepository, never()).findById(any());
+    }
+
     // ------------------------------------------------------------------ search
 
     @Test
