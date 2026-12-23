@@ -208,6 +208,28 @@ public class InvoiceService {
         return toResponse(invoice);
     }
 
+    /**
+     * Called when an order is cancelled, inside the order's own transaction. A GENERATED invoice is
+     * cancelled with the order (the usual cancellation checks still run, so Payment can still block
+     * it). A PAID invoice blocks the order cancel: the exception rolls back the whole cancel,
+     * including the stock that was given back, until the payment is refunded. Safe to repeat: an
+     * order without an active invoice is left alone.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void cancelForCancelledOrder(Long orderId, String orderNumber) {
+        Invoice active = repository.findByOrderIdAndStatusNot(orderId, InvoiceStatus.CANCELLED)
+                .flatMap(invoice -> repository.findByIdForUpdate(invoice.getId()))
+                .orElse(null);
+        if (active == null || active.getStatus() == InvoiceStatus.CANCELLED) {
+            return;
+        }
+        if (active.getStatus() == InvoiceStatus.PAID) {
+            throw new BusinessValidationException("Order " + orderNumber + " cannot be cancelled because invoice "
+                    + active.getInvoiceNumber() + " is PAID. Refund the payment first");
+        }
+        updateStatus(active.getId(), InvoiceStatus.CANCELLED);
+    }
+
     private Invoice findForUpdate(Long id) {
         return repository.findByIdForUpdate(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Invoice not found with id " + id));

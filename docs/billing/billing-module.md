@@ -29,7 +29,8 @@ billing/
                MakingChargeType (PER_GRAM, PERCENTAGE, FIXED)
   repository/  InvoiceRepository
   service/     BillingCalculatorService, InvoiceService,
-               InvoiceHtmlRenderer, InvoiceCancellationCheck
+               InvoiceHtmlRenderer, InvoiceCancellationCheck,
+               OrderCancelledInvoiceListener
 ```
 
 `BillingCalculatorService` and `MakingChargeType` serve the price preview (`/api/billing/calculate`). Invoices themselves copy the order's own amounts.
@@ -110,8 +111,10 @@ Everything else is rejected with 400. This includes PAID to CANCELLED (refund fi
 
 **Who may change the status:** the PATCH endpoint is ADMIN only and accepts CANCELLED only. `updateStatus` and `markUnpaid` have no role check inside `InvoiceService`, because Payment calls them from the public gateway webhook and the scheduled reconcile job, which run without a logged-in user. Who may confirm or refund is decided by Payment's own controllers (refund is ADMIN only). `markUnpaid` is not exposed over REST.
 
-**Planned:**
-- A listener for an order that is cancelled after invoicing (see section 10).
+**When the order is cancelled:** `OrderCancelledInvoiceListener` listens for the Order module's in-app `OrderStockEvent` of type `OrderCancelled`. It runs synchronously inside the order's status-change transaction, looks the order up by its number, and calls `InvoiceService.cancelForCancelledOrder`:
+- A GENERATED invoice is cancelled with the order (every `InvoiceCancellationCheck` still runs, so Payment can still block it).
+- A PAID invoice blocks the order cancel with 400 ("… cannot be cancelled because invoice INV-… is PAID. Refund the payment first"). The whole cancel rolls back, including the stock that was given back.
+- An order with no active invoice cancels as before.
 
 ## 7. How Payment uses Billing
 
@@ -154,8 +157,8 @@ Links to other modules are plain `Long` ids. There are no JPA relations and no f
 
 ## 10. Open items
 
-- **Order cancelled after invoicing:** the active invoice must go through cancellation. The Order module publishes an in-app Spring event (`OrderStockEvent`, type `OrderCancelled`) inside the status-change transaction. It carries the order number, not the numeric id. Billing will listen for it. **Planned.**
-- **Cancelling an order whose invoice has payments:** the lead has not decided whether the order cancellation is blocked until a refund or the invoice is flagged.
+- **Order cancelled after invoicing:** done, see section 6. A PAID invoice blocks the order cancel until the payment is refunded. A partly paid GENERATED invoice is blocked by Payment's `InvoiceCancellationCheck`, which in turn blocks the order cancel.
+- **Known limit:** an order cancel and an invoice create for the same order at the very same moment can both succeed, because they lock different rows. Low risk at a shop counter. Locking the order row while invoicing would close it.
 - **Order statuses:** only `CONFIRMED` and `READY_FOR_BILLING` can be invoiced. `COMPLETED` and `DELIVERED` orders are refused. The lead has not confirmed this.
 - **Totals:** the invoice copies the order total. The earlier rule (Billing recalculates with its own tax rate) was dropped because Order now uses the same rate. The lead has not confirmed this.
 - **Tax rate:** 3% awaits confirmation from the manager.
