@@ -37,6 +37,9 @@ class PaymentReferenceServiceTest {
     @Mock
     private InvoiceService invoiceService;
 
+    @Mock
+    private OrderPaymentStatusUpdater orderPaymentStatusUpdater;
+
     @InjectMocks
     private PaymentService paymentService;
 

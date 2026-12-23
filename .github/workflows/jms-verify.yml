@@ -1,0 +1,28 @@
+name: JMS release checks
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - name: Verify committed sources and check packaged classes
+        run: python3 scripts/build-payment-release.py
+      - name: Build non-root container
+        run: |
+          release="target/release/$(git rev-parse --short=12 HEAD)"
+          (cd "$release" && sha256sum -c SHA256SUMS)
+          docker build -f deploy/Dockerfile -t jms:check "$release"
+          docker run --rm --entrypoint java jms:check -version
