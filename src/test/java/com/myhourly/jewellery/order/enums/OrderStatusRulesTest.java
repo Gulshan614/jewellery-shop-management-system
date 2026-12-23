@@ -54,13 +54,13 @@ class OrderStatusRulesTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"UNPAID, PARTIALLY_PAID", "UNPAID, PAID", "PARTIALLY_PAID, PAID", "PARTIALLY_PAID, REFUNDED", "PAID, REFUNDED"})
+    @CsvSource({"UNPAID, PARTIALLY_PAID", "UNPAID, PAID", "PARTIALLY_PAID, PAID", "PARTIALLY_PAID, REFUNDED", "PAID, PARTIALLY_PAID", "PAID, REFUNDED"})
     void allowedPaymentMoves(PaymentStatus from, PaymentStatus to) {
         assertThat(from.canMoveTo(to)).isTrue();
     }
 
     @ParameterizedTest
-    @CsvSource({"UNPAID, REFUNDED", "PAID, UNPAID", "PAID, PARTIALLY_PAID", "REFUNDED, PAID", "UNPAID, UNPAID"})
+    @CsvSource({"UNPAID, REFUNDED", "PAID, UNPAID", "PARTIALLY_PAID, UNPAID", "REFUNDED, PAID", "UNPAID, UNPAID"})
     void forbiddenPaymentMoves(PaymentStatus from, PaymentStatus to) {
         assertThat(from.canMoveTo(to)).isFalse();
     }

@@ -43,6 +43,8 @@ import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
 import java.util.HashSet;
 import java.util.Set;
+import java.util.function.BiConsumer;
+import java.util.function.Supplier;
 
 @Service
 @Transactional(readOnly = true)
@@ -243,8 +245,30 @@ public class OrderService {
         return mapper.toResponse(saved);
     }
 
+    /** Payment status change by a logged-in user (REST endpoint, or Payment acting for a user). */
     @Transactional
     public OrderResponse updatePaymentStatus(Long id, PaymentStatus newStatus) {
+        return applyPaymentStatus(id, newStatus, this::currentUser,
+                (saved, details) -> auditService.log(
+                        AuditAction.ORDER_PAYMENT_STATUS_CHANGED, AUDIT_TARGET_TYPE, saved.getId(), details));
+    }
+
+    /**
+     * Payment status change made by the application itself, with no logged-in user: the payment
+     * gateway webhook and the scheduled reconcile job. Same rules as {@link #updatePaymentStatus};
+     * the order's updated_by and the audit row record {@code "system:<source>"}.
+     * Not exposed over REST. Paths that have a logged-in user must use updatePaymentStatus instead.
+     */
+    @Transactional
+    public OrderResponse updatePaymentStatusFromSystem(Long id, PaymentStatus newStatus, String source) {
+        String actor = AuditService.systemActor(source);
+        return applyPaymentStatus(id, newStatus, () -> actor,
+                (saved, details) -> auditService.logSystem(
+                        AuditAction.ORDER_PAYMENT_STATUS_CHANGED, AUDIT_TARGET_TYPE, saved.getId(), details, source));
+    }
+
+    private OrderResponse applyPaymentStatus(Long id, PaymentStatus newStatus, Supplier<String> actor,
+                                             BiConsumer<Order, String> audit) {
         Order order = findById(id);
         PaymentStatus current = order.getPaymentStatus();
         if (!current.canMoveTo(newStatus)) {
@@ -258,10 +282,9 @@ public class OrderService {
                     "Order " + order.getOrderNumber() + " is " + orderStatus + "; only a refund can be recorded");
         }
 
-        order.changePaymentStatus(newStatus, currentUser(), now());
+        order.changePaymentStatus(newStatus, actor.get(), now());
         Order saved = orderRepository.saveAndFlush(order);
-        auditService.log(AuditAction.ORDER_PAYMENT_STATUS_CHANGED, AUDIT_TARGET_TYPE, saved.getId(),
-                saved.getOrderNumber() + " payment " + current + " -> " + newStatus);
+        audit.accept(saved, saved.getOrderNumber() + " payment " + current + " -> " + newStatus);
         return mapper.toResponse(saved);
     }
 
