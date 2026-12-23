@@ -11,11 +11,9 @@ choose **Add customer**, enter a name, ten-digit mobile, email and address,
 then **Save customer**. Use fictional data only.
 
 1. Choose **Create order** on the matching customer. Each order entry supports
-   one product and a quantity. When the active catalog is empty, the sandbox
-   offers a demo item using product ID 1.
-2. Enter the weight per item, rate per gram, fixed making charge per item
-   and flat discount. **Review total** uses the Billing calculator. Check
-   the total and click **Create order**.
+   one in-stock product and a quantity. A fresh demo catalog includes a ring.
+2. Enter quantity and discount. **Review total** uses Order pricing, including
+   weight, current metal rate, making charges and tax. Then click **Create order**.
 3. Click **Confirm & bill** or **Generate invoice** and accept the prompt.
 4. Select **Collect** and reduce the amount for an instalment. Check the
    projected balance, then **Create checkout** and **Open secure checkout**.
@@ -40,8 +38,8 @@ view. The QR encodes plain text including the order, amount and synthetic UTR.
 Use a QR reader or select a demo app button to fill the test reference. No
 wallet launches and no bank transfer takes place. Submit the 12 digits to
 see verification and a receipt. Three mismatches fail this attempt.
-The gateway records the simulated result. JMS checks the gateway independently,
-so allow up to two polling cycles for the desk to catch up. Avoid paying again.
+The gateway records the simulated result. Keep the signed-in desk open for reconciliation.
+Order changes require a real authenticated actor. See [review notes](PAYMENT-REVIEW.md). Avoid paying again.
 The original simulator remains available via `?simulator=1` on the checkout URL.
 
 Run `python3 -B scripts/test-customer-checkout.py` with both servers running
@@ -137,7 +135,7 @@ app or money transfer is involved.
 
 ## Webhook contract
 
-`POST /api/payment-gateway/sandbox/webhook` is the only added JWT-public route.
+`POST /api/payment-gateway/sandbox/webhook` accepts signed events without JWT. See the [public route list](PAYMENT-REVIEW.md).
 It requires the timestamped HMAC signature from the sandbox gateway:
 
 ```text
@@ -163,7 +161,7 @@ per run and failed events receive backoff up to one hour.
 Gateway expiry does not immediately release the invoice reservation: a valid
 late-paid event may follow. Failed sandbox payments release their reservation.
 Newer event sequences prevent older events reverting accounting. Scheduled
-status lookup also recovers missed webhook deliveries.
+status lookup detects missed webhook deliveries. An authenticated reconciliation is required for order status changes.
 
 ## Local delivery limitation
 

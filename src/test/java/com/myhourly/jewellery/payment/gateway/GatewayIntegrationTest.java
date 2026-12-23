@@ -37,6 +37,7 @@ class GatewayIntegrationTest extends com.myhourly.jewellery.payment.support.Orde
     static HttpServer server;
     static final ObjectMapper json = new ObjectMapper();
     static final Map<String,Map<String,Object>> snapshots=new ConcurrentHashMap<>();
+    static final Set<String> lookups = ConcurrentHashMap.newKeySet();
     static int posts;
     static boolean dropCreateResponse;
     static int forceCode;
@@ -76,6 +77,7 @@ class GatewayIntegrationTest extends com.myhourly.jewellery.payment.support.Orde
                     if (dropCreateResponse) { exchange.sendResponseHeaders(503,-1); return; }
                 } else {
                     String ref=path.substring("/api/v1/orders/".length());
+                    lookups.add(ref);
                     data=snapshots.get(ref);
                     if (data==null) data=snapshots.values().stream().filter(x -> x.get("order_id").equals(ref)).findFirst().orElse(null);
                     if (data==null) { exchange.sendResponseHeaders(404,-1); return; }
@@ -149,7 +151,9 @@ class GatewayIntegrationTest extends com.myhourly.jewellery.payment.support.Orde
         a.nextPoll=Instant.now().minusSeconds(30);
         attempts.saveAndFlush(a);
         paidSnapshot(f);
+        lookups.remove(a.gatewayOrderId);
         java.util.concurrent.CompletableFuture.runAsync(retryConfig::retry).get(15,java.util.concurrent.TimeUnit.SECONDS);
+        assertTrue(lookups.contains(a.gatewayOrderId));
         assertEquals("PENDING",gateway.get(f.session.requestId()).paymentStatus());
         assertEquals(InvoiceStatus.GENERATED,invoices.getById(f.invoice.id()).status());
         settleAtDesk(f);

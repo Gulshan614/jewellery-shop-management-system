@@ -1,3 +1,5 @@
+> **Current review** — See [Payment integration](PAYMENT-REVIEW.md) for current checks and release blockers. The December 15 results below are historical.
+
 # JMS payment gateway | QA release candidate | 15 December 2026
 
 **Release decision** — Ready for isolated QA. Live collections are disabled. A real merchant transaction, settlement and public webhook delivery have not been verified. This package contains the JMS backend. The hosted checkout runs separately.

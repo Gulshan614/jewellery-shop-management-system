@@ -104,10 +104,8 @@ Under development.
 
 ## Payment integration branch
 
-`feature/payment-management-billing` includes the latest Billing and JWT Security
-code and the Order module. The Order module also brings its Customer dependency.
-These integrations are local to the feature branch; merging to `main` requires
-the team lead's approval.
+Use `feature/payment-gateway-integration`. Review [the integration notes](docs/PAYMENT-REVIEW.md)
+before testing. Billing PR #3 is a dependency.
 
 - Payment creation, reading, confirmation, failure and cancellation allow ADMIN
   and SALES_STAFF. Refunds allow ADMIN only.
@@ -115,8 +113,7 @@ the team lead's approval.
   `Authorization: Bearer <token>`. Payment `createdBy` uses the authenticated email.
 - Confirmation/refunds update Invoice and Order payment statuses in the same
   transaction. If the Order update fails, all changes roll back.
-- The public Order `payment-status` PATCH has been removed. Payment status is
-  updated through the Payment flow.
+- OrderService validates changes and records the actor. The payment adapter skips unchanged statuses.
 
 Run `./mvnw clean verify` for unit, controller and integration tests. Full-context
 tests activate the `test` profile with an isolated in-memory H2 database and
@@ -151,43 +148,11 @@ configuration for normal runs. Start with `./mvnw spring-boot:run`.
 The collection in `postman/collections/payment-regression` checks actual HTTP
 endpoints, including ADMIN/SALES_STAFF access, split payments, overpayment,
 refund limits, invoice and order status changes, failed/cancelled payments and
-revoked tokens after logout. A full run sends 40 requests with 86 assertions.
-It creates labelled verification records in `Jewellery_Shop`; it does not delete
-existing records. Test payments finish refunded, failed or cancelled.
-
-Prepare a fresh run identifier and private credentials:
-
-```sh
-python3 postman/prepare-local-run.py
-```
-
-Start the built application from the project root in a separate terminal:
-
-```sh
-java -jar target/jewellery-shop-management-system-0.0.1-SNAPSHOT.jar \
-  --spring.config.additional-location=file:./.local/payment-postman/runtime.properties
-```
-
-The private runtime file supplies a local JWT signing key and first-admin
-settings. It preserves normal private database credentials and uses schema
-update mode. The first-admin initializer only creates a verification admin when
-no administrator exists; it never resets an existing admin. If your database
-already has another admin, supply that admin's login privately in the ignored
-`iteration-data.json`; never paste or commit credentials. The preparation tool
-preserves the chosen admin login while refreshing each run's staff/customer data.
-
-With the application running, validate and execute the collection locally:
-
-```sh
-postman collection lint postman/collections/payment-regression --fail-severity warning
-postman collection run postman/collections/payment-regression \
-  -d .local/payment-postman/iteration-data.json \
-  --no-report-events --bail failure --timeout-request 15000
-```
-
-The `.local/payment-postman/` directory is gitignored. Tokens are kept only in
-run-local variables. Cloud reporting is disabled by the run command; shared
-collection files contain placeholders rather than login values.
+revoked tokens after logout. The 48 requests include 100 assertions. Start the
+[temporary sandbox](docs/PAYMENT-GATEWAY-SANDBOX.md) on 8081 with its seeded
+GOLD K22 rate of INR 5000/g. Run `python3 scripts/run-payment-postman.py`.
+The runner creates fictional records and uses a temporary data file with cloud
+reporting disabled. The older MySQL preparation script is unnecessary here.
 
 ## Optional UPI gateway
 
@@ -270,8 +235,7 @@ A tax or discount mismatch rolls the action back. For an invoiced order, use
 allows resuming an existing gateway attempt. Pending amounts are not receipts.
 Use **Collect** to accept all or part of an outstanding balance. Open the hosted
 checkout in a separate tab. Sandbox payments are simulated.
-The desk reads JMS every four seconds. The backend checks the provider on its
-own schedule. Use **Check gateway now** for an immediate lookup. The current
+The desk reads JMS every four seconds. Stay signed in for automatic settlement. The sandbox desk requests an authenticated lookup every 15 seconds while pending. Use **Check gateway now** for an immediate lookup. The current
 tab retains the request ID to resume after refresh. Reopen the same tab after
 a timeout to avoid creating a second collection.
 

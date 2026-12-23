@@ -25,7 +25,7 @@ $app->booted(function () use ($app) {
     if (!$app->environment('testing') || config('database.default') !== 'sqlite') return;
     view()->getFinder()->prependLocation(__DIR__);
     require_once __DIR__.'/TestReceipt.php';
-    Route::middleware(['web','throttle:40,1'])->group(function () {
+    Route::middleware(['web','throttle:40,1,jms-progress'])->group(function () {
         Route::get('/sandbox/pay/{order}/progress',function(Order $order) {
             return response()->json(TestReceipt::state($order))->header('Cache-Control','no-store');
         });
@@ -48,7 +48,7 @@ $app->booted(function () use ($app) {
                 return TestReceipt::state($service->simulateSandbox($locked,'success'));
             });
             return response()->json($result)->header('Cache-Control','no-store');
-        })->middleware('throttle:10,1');
+        })->middleware('throttle:10,1,jms-receipt');
     });
 });
 $app->handleRequest(Request::capture());
