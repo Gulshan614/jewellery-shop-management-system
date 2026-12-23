@@ -254,8 +254,22 @@ toward reports. Never apply one bank credit to two different sales.
 
 ### Hosted checkout desk
 
-Open `/gateway.html` on the sandbox JMS server. Sign in as ADMIN or SALES_STAFF,
-enter an invoiced order ID and amount, then open checkout in a separate tab.
+For returning test customers, start the local Laravel sandbox with
+`sh scripts/run-gateway-sandbox.sh` if it is offline. In another terminal run
+`sh scripts/run-payment-desk.sh` and open http://127.0.0.1:8084/gateway.html.
+The local sandbox must have been prepared first. Its private H2 file under
+`.local/payment-gateway/` survives restarts. Use fictional customer details
+only. The temporary port 8081 demo and real shop are separate databases.
+
+Sign in as ADMIN or SALES_STAFF. Search by name, phone, email, order number or
+invoice number. Confirm the phone/email before selecting a namesake. Select
+**All bills for this customer** for their history or **Balance due** for open bills.
+For an unbilled order, review the total before confirming and generating a bill.
+A tax or discount mismatch rolls the action back. For an invoiced order, use
+**Payment history** to check receipts and refunds. **View pending checkout**
+allows resuming an existing gateway attempt. Pending amounts are not receipts.
+Use **Collect** to accept all or part of an outstanding balance. Open the hosted
+checkout in a separate tab. Sandbox payments are simulated.
 The desk reads JMS every four seconds. The backend checks the provider on its
 own schedule. Use **Check gateway now** for an immediate lookup. The current
 tab retains the request ID to resume after refresh. Reopen the same tab after

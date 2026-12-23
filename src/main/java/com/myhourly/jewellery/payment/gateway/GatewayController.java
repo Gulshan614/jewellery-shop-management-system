@@ -15,11 +15,11 @@ public class GatewayController {
     private final GatewaySignatureVerifier signatures;
     public GatewayController(GatewayPaymentService service, GatewaySignatureVerifier signatures) { this.service=service; this.signatures=signatures; }
     public record StartRequest(@NotNull UUID requestId, @NotNull @Positive Long orderId,
-                               @NotNull @DecimalMin("1.00") @DecimalMax("100000.00") @Digits(integer=6,fraction=2) BigDecimal amount) {}
+                               @NotNull @DecimalMin("1.00") @DecimalMax("100000.00") @Digits(integer=6,fraction=2) BigDecimal amount, @Positive Long invoiceId) {}
     @PostMapping("/sessions")
     @PreAuthorize("hasAnyRole('ADMIN','SALES_STAFF')")
     public GatewayPaymentService.Session start(@Valid @RequestBody StartRequest request, Principal principal) {
-        return service.start(request.requestId(),request.orderId(),request.amount(),principal.getName());
+        return service.start(request.requestId(),request.orderId(),request.amount(),principal.getName(),request.invoiceId());
     }
     @GetMapping("/sessions/{id}")
     @PreAuthorize("hasAnyRole('ADMIN','SALES_STAFF')")

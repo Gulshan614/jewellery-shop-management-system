@@ -4,6 +4,50 @@ This guide is **sandbox only** and disabled by default. It does not transfer
 money, enable live collections, or implement bank refunds. Do not turn it on in
 `Jewellery_Shop` or in a QA/production database that contains real accounting.
 
+## Counter workflow
+
+On the saved sandbox desk, search by mobile first. For a new customer,
+choose **Add customer**, enter a name, ten-digit mobile, email and address,
+then **Save customer**. Use fictional data only.
+
+1. Choose **Create order** on the matching customer. Each order entry supports
+   one product and a quantity. When the active catalog is empty, the sandbox
+   offers a demo item using product ID 1.
+2. Enter the weight per item, rate per gram, fixed making charge per item
+   and flat discount. **Review total** uses the Billing calculator. Check
+   the total and click **Create order**.
+3. Click **Confirm & bill** or **Generate invoice** and accept the prompt.
+4. Select **Collect** and reduce the amount for an instalment. Check the
+   projected balance, then **Create checkout** and **Open secure checkout**.
+5. After confirmation, check **Payment history** and **Download invoice**.
+   The printable HTML file reflects the balance at download time. Use the
+   browser print dialog to save a PDF.
+
+With Playwright available to Node and Google Chrome installed, run
+`node scripts/test-payment-desk.cjs` to exercise this workflow. Each run
+adds a fictional customer, invoice and partial payment in the saved sandbox.
+
+## Customer checkout
+
+After preparing the sandbox, start `sh scripts/run-gateway-sandbox.sh` and
+`sh scripts/run-payment-desk.sh` in separate terminals. Open
+[Payment desk](http://127.0.0.1:8084/gateway.html), search for a customer,
+select a bill and open its pending checkout or create one for the amount due
+or an instalment. Follow **Open secure checkout** to the customer page.
+
+The local Laravel router in `scripts/customer-checkout/` supplies a test-only
+view. The QR encodes plain text including the order, amount and synthetic UTR.
+Use a QR reader or select a demo app button to fill the test reference. No
+wallet launches and no bank transfer takes place. Submit the 12 digits to
+see verification and a receipt. Three mismatches fail this attempt.
+The gateway records the simulated result. JMS checks the gateway independently,
+so allow up to two polling cycles for the desk to catch up. Avoid paying again.
+The original simulator remains available via `?simulator=1` on the checkout URL.
+
+Run `python3 -B scripts/test-customer-checkout.py` with both servers running
+to create a fictional customer and check two instalments, a mismatched
+reference, repeated submission, and automatic order and invoice updates.
+
 ## Architecture and pinned dependency
 
 JMS calls the separately running `mynkdev-21/upi-gateway` Laravel app. The reviewed
@@ -40,10 +84,13 @@ sh scripts/run-jms-gateway-sandbox.sh
 ```
 
 - Gateway: `http://127.0.0.1:8090` (sandbox checkout UI)
-- JMS: `http://127.0.0.1:8081`
+- Temporary test desk on `http://127.0.0.1:8081/gateway.html` uses in-memory H2.
+  Restart it after adding Java endpoints. Restarting clears its disposable test bills.
+- Saved sandbox desk on `http://127.0.0.1:8084/gateway.html` uses a separate
+  local H2 file. Use this for returning customers. Only automated tests need 8081.
 - Local demo login: `sandbox-admin@example.test` / `Sandbox-only-password-123`
 - Normal `./mvnw spring-boot:run` keeps the gateway disabled.
-- Demo JMS data resets on restart. Gateway acceptance-test data remains in its
+- Gateway acceptance-test data remains in its
   separate SQLite file. No provider account or real UPI ID is configured.
 - The `gateway-sandbox` profile lives on the **test classpath**, so its H2 and
   demo password are not packaged into the production JAR.
@@ -164,7 +211,7 @@ out-of-order events, and persistent retry after Order failure. An HTTP fixture
 is not evidence about upstream provider/bank behavior.
 
 The primary Payment code remains on its original branch; these changes
-are on `codex/payment-gateway-integration`. No main merge or automatic push.
+are on `feature/payment-gateway-integration`. No main merge or automatic push.
 
 ## Additional verification
 
@@ -172,3 +219,26 @@ Use `./mvnw verify -Djms.gateway.mysql=true` to run the gateway HTTP fixture sui
 against a fresh randomly named local MySQL schema. It needs local schema creation
 permissions and leaves an empty scratch schema. See the [handover](PAYMENT-GATEWAY-HANDOVER.md)
 for live configuration and the remaining external acceptance steps.
+
+## Automatic installment demo
+
+Once the local Mac sandbox is prepared, run from the repository root.
+The launcher starts missing loopback services and leaves them running.
+Use only the isolated demo configuration described above.
+
+```sh
+sh scripts/auto-sandbox.sh
+sh scripts/auto-sandbox.sh 9708.74 3250.50 2500
+sh scripts/auto-sandbox.sh 100
+```
+
+The first argument is the subtotal before 3% tax. Later arguments are installments.
+Any positive remainder is collected as the last installment. Each payment must
+be INR 1 through 100000. With no arguments the example is INR 2 split into two.
+The third example collects INR 103 in one payment.
+
+Each run creates fresh test data, renders the hosted checkout, simulates success
+with the upstream testing fixture and relays its signed event twice locally.
+It checks the ledger and both statuses after each installment. Private JSON
+reports are saved under .local/payment-gateway. This simulator never calls the
+manual confirmation endpoint and does not test public webhook delivery.

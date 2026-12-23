@@ -54,7 +54,9 @@ public record GatewayProperties(
                     if (!url.startsWith("jdbc:mysql:") || !config.liveCatalog().equals(catalog)) {
                         throw new IllegalStateException("Live gateway database mismatch");
                     }
-                } else if (!url.startsWith("jdbc:h2:mem:") && (catalog == null || !catalog.startsWith("jms_gateway_sandbox"))) {
+                } else if (!url.startsWith("jdbc:h2:mem:")
+                        && !url.equals("jdbc:h2:file:./.local/payment-gateway/jms_gateway_sandbox_desk")
+                        && (catalog == null || !catalog.startsWith("jms_gateway_sandbox"))) {
                     throw new IllegalStateException("Sandbox gateway requires an isolated jms_gateway_sandbox* database; never use the shop database");
                 }
             }

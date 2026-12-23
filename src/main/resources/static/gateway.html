@@ -15,23 +15,82 @@ input,button,a{display:block;width:100%;font:inherit;padding:12px;border:1px sol
 button,a{background:#076956;border:0;color:white;cursor:pointer;text-align:center;text-decoration:none;font-weight:600;margin-top:16px}
 button:disabled{opacity:.55}button.secondary{background:#e5f4ef;color:#115648}li{border-bottom:1px solid #e4ecea;padding:10px 0}
 ul{padding:0}p{color:#526765}#error{color:#973809}#amountLabel{font-size:34px} [hidden]{display:none!important}
+
+main{max-width:960px;margin:3vh auto}#access,#create,#result{max-width:540px;margin:26px auto}
+#desk{padding:clamp(14px,3vw,28px)}#lookup,.actions,.line,.pager{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+#lookup input[type=search]{flex:1;min-width:200px}#desk button,#logout{width:auto;margin:0;padding:10px 15px;font-size:14px}
+.editor{max-width:640px;margin:24px auto}.editor h1{margin:0}
+.fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(205px,100%),1fr));gap:0 16px}
+.fields label{min-width:0}.editor select{width:100%;padding:12px;border:1px solid #adbdba;border-radius:10px;font:inherit;background:white;margin-top:6px}
+.editor fieldset{padding:0;border:0;min-width:0;margin:0}.editor .actions button{flex:1}
+#desk>.line{margin-bottom:20px}#desk h1{margin:0}#quote:empty{display:none}
+#lookup input,#lookup label{margin:0}#lookup label{display:flex;gap:6px;align-items:center}
+input[type=checkbox]{width:18px;height:18px;margin:0;accent-color:#076956}
+article{border-top:1px solid #dbe6e4;padding:20px 0;overflow-wrap:anywhere}
+.line,.pager{justify-content:space-between}.contact,small{font-size:14px;color:#46625f}
+#desk h2{font-size:18px;margin:0}.metrics{display:flex;gap:20px;flex-wrap:wrap;margin:14px 0;background:#f3f8f7;border-radius:12px;padding:12px 16px}
+.metrics div{flex:1;min-width:100px}.metrics b{display:block;font-size:19px;font-variant-numeric:tabular-nums}
+.tag{font-size:13px;color:#085949;background:#d9f5eb;padding:4px 12px;border-radius:18px;font-weight:600}
+.due{color:#845309;background:#fff1cd}.history{font-size:14px}.history li{flex-wrap:wrap}
+#desk .link{background:white;color:#076956;text-decoration:underline;padding:6px}
+#logout{margin-left:auto}#error{position:sticky;bottom:8px;background:#fff3e6;padding:10px}#error:empty{display:none}
+@media(max-width:600px){main{padding:10px}header{flex-wrap:wrap}.metrics{gap:10px}.actions{gap:6px}#lookup input{flex-basis:100%}}
 </style>
 <main>
 <header><b>JMS / Payment desk</b><strong id="mode"></strong></header>
+<p id="storage" hidden></p>
 <section id="access"><h1>Staff sign in</h1>
 <form id="login"><label>Email<input type="email" id="email" autocomplete="username" required></label>
 <label>Password<input type="password" id="pwd" autocomplete="current-password" required></label>
 <button>Sign in</button></form></section>
+<section id="desk" hidden>
+<div class="line"><h1>Customers &amp; bills</h1><button id="addCustomer">+ Add customer</button></div>
+<form id="lookup">
+<input id="query" type="search" maxlength="150" aria-label="Find customer or bill" placeholder="Name, mobile, email, invoice or order number" autocomplete="off">
+<label><input id="due" type="checkbox">Balance due</label><button>Search</button>
+<button type="button" class="secondary" id="clear">Reset</button></form>
+<p id="notice" role="status"></p><div id="cards"></div>
+<div class="pager"><button class="secondary" id="prev">Previous</button><span id="page"></span><button class="secondary" id="more">Next</button></div>
+</section>
+<section class="editor" id="customerEditor" hidden>
+<h1>Add customer</h1>
+<p>Search by mobile first if this customer has visited before.</p>
+<form id="customerForm">
+<fieldset>
+<label>Full name<input name="name" autocomplete="off" maxlength="100" required></label>
+<div class="fields">
+<label>Mobile number<input name="phone" type="tel" inputmode="numeric" pattern="[0-9]{10}" maxlength="10" placeholder="10 digits" required></label>
+<label>Email<input name="email" type="email" maxlength="150" required></label>
+</div>
+<label>Address<input name="address" maxlength="255" required></label>
+<div class="actions"><button>Save customer</button><button type="button" class="secondary cancel">Cancel</button></div>
+</fieldset></form></section>
+<section class="editor" id="orderEditor" hidden>
+<h1>Create order</h1><p id="buyer"></p>
+<form id="orderForm"><fieldset>
+<label>Product<select id="product" required></select></label>
+<div class="fields">
+<label>Quantity<input id="qty" type="number" min="1" max="999" step="1" value="1" required></label>
+<label>Net weight per item (g)<input id="weight" type="number" min=".001" max="9999" step=".001" required></label>
+<label>Rate per gram (₹)<input id="rate" type="number" min=".01" max="99999999" step=".01" required></label>
+<label>Making charge per item (₹)<input id="making" type="number" min="0" max="99999999" step=".01" value="0" required></label>
+</div>
+<label>Flat discount (₹)<input id="discount" type="number" min="0" step=".01" value="0" required></label>
+<div id="quote" class="metrics" aria-live="polite"></div>
+<div class="actions"><button id="review">Review total</button><button type="button" class="secondary cancel">Cancel</button></div>
+</fieldset></form></section>
 <section id="create" hidden><h1>Collect a payment</h1>
-<form id="start"><label>Order ID<input id="order" type="number" min="1" required></label>
+<p id="selected"></p>
+<form id="start"><input id="order" type="hidden">
 <label>Amount in rupees<input id="amount" type="number" step=".01" min="1" max="100000" required></label>
-<button id="make">Create checkout</button></form></section>
+<p id="afterPayment" aria-live="polite"></p>
+<button id="make">Create checkout</button></form><button class="secondary" id="back">Back to bills</button></section>
 <section id="result" hidden><h1 id="title" aria-live="polite">Waiting for payment</h1>
 <b id="amountLabel"></b>
 <p id="note"></p><a target="_blank" rel="noopener noreferrer" id="pay" hidden>Open secure checkout ↗</a>
 <ul><li>Payment<b id="payment">Checking</b></li><li>Invoice<b id="invoice">Checking</b></li><li>Order payment<b id="orderState">Checking</b></li></ul>
 <button class="secondary" id="refresh">Check gateway now</button>
-<button id="next" hidden>Another payment</button></section>
+<p id="balance"></p><button id="next">Back to customers &amp; bills</button></section>
 <p id="error" role="alert"></p><button id="logout" class="secondary" hidden>Sign out</button>
 </main>
 <script>
@@ -40,11 +99,27 @@ const live=new URLSearchParams(location.search).get('mode')==='live';
 const mode=live?'live':'sandbox', root='/api/payment-gateway/'+mode+'/sessions';
 const key='jms-checkout-'+mode;
 el('mode').textContent=live?'LIVE · Real money':'SANDBOX · No real money';
+if(!live && location.hostname==='127.0.0.1' && ['8081','8084'].includes(location.port)){
+ const hint=el('storage');
+ hint.hidden=false;
+ if(location.port==='8081'){
+  hint.textContent='Temporary test desk · Bills reset on restart.';
+  const link=document.createElement('a');
+  link.href='http://127.0.0.1:8084/gateway.html';
+  link.textContent='Open saved customers & bills (8084)';
+  hint.append(link);
+ }else hint.textContent='Saved sandbox bills · Available after restart (8084)';
+}
 let auth='',pending=JSON.parse(sessionStorage.getItem(key)||'null'),busy=false,timer;
-async function api(path,data){
+async function api(path,data,html=false){
  const r=await fetch(path,{method:data?'POST':'GET',cache:'no-store',credentials:'omit',
  headers:{'Content-Type':'application/json',...(auth?{Authorization:'Bearer '+auth}:{})},
  body:data?JSON.stringify(data):undefined});
+ if(r.status===401 && auth){auth='';location.reload();throw Error('Session expired')}
+ if(html && r.ok){
+  if(!r.headers.get('content-type')?.startsWith('text/html'))throw Error('Invoice file unavailable.');
+  return r.blob();
+ }
  const response=await r.json().catch(()=>null);
  if(!r.ok)throw Error(r.status===401?'Sign in again to resume.':response?.message||'Could not check the payment. Do not pay twice.');
  return response;
@@ -55,46 +130,259 @@ function form(id,action){
   e.preventDefault();const button=el(id).querySelector('button');
   if(button.disabled)return;
   button.disabled=true;el('error').textContent='';
-  try{await action()}catch(error){message(error)}finally{button.disabled=false}
+  const fields=el(id).querySelector('fieldset');
+  if(fields)fields.disabled=true;
+  try{await action()}catch(error){message(error)}finally{button.disabled=false;if(fields)fields.disabled=false}
  };
 }
-function resume(){
- el('create').hidden=false;
- if(pending){
-  for(const id of ['order','amount'])el(id).readOnly=true;
-  el('order').value=pending.orderId;el('amount').value=pending.amount;
-  el('make').textContent='Resume this checkout';
-  if(pending.paymentId)track();
+const deskPath='/api/payment-gateway/'+mode+'/desk';
+let page=0,customerId=null,selected=null,revision=0;
+const money=value=>Number(value).toLocaleString('en-IN',{style:'currency',currency:'INR'});
+const date=value=>new Date(value).toLocaleString('en-IN',{dateStyle:'medium',timeStyle:'short'});
+function node(tag,text,css=''){
+ const n=document.createElement(tag);n.textContent=text;n.className=css;return n;
+}
+function action(title,task,css='secondary'){
+ const button=node('button',title,css);
+ button.onclick=async()=>{button.disabled=true;message({message:''});
+  try{await task()}catch(e){message(e)}finally{button.disabled=false}};
+ return button;
+}
+function show(id){
+ for(const section of ['access','desk','customerEditor','orderEditor','create','result'])el(section).hidden=section!==id;
+}
+function metric(label,value){
+ const div=node('div','');div.append(node('small',label),node('b',money(value)));return div;
+}
+async function list(index=0){
+ const version=++revision;el('error').textContent='';
+ show('desk');el('cards').replaceChildren();el('notice').textContent='Finding bills…';
+ el('prev').disabled=el('more').disabled=true;
+ let result;
+ try{
+  result=await api(deskPath+'/search',{query:customerId?'':el('query').value.trim(),customerId,page:index,dueOnly:el('due').checked});
+ }catch(error){
+  if(version!==revision)return;
+  el('notice').textContent='Could not load bills. Try Search again.';
+  el('page').textContent='';
+  throw error;
  }
+ if(version!==revision)return;
+ page=index;
+ el('notice').textContent=result.bills.length?(customerId?'Customer history · Reset to see everyone':'Newest first · Select a bill to see payment history'):'No matching bills. Try a name or mobile number.';
+ el('page').textContent='Page '+(index+1);
+ el('prev').disabled=index===0;el('more').disabled=!result.more;
+ for(const b of result.bills)el('cards').append(card(b));
+}
+function focusCustomer(id,phone){
+ customerId=id;el('query').value=phone;el('due').checked=false;
+ return list();
+}
+el('addCustomer').onclick=()=>{
+ el('customerForm').reset();el('error').textContent='';
+ const phone=el('query').value.trim();
+ if(/^\d{10}$/.test(phone))el('customerForm').elements.phone.value=phone;
+ show('customerEditor');el('customerForm').elements.namedItem('name').focus();
+};
+for(const button of document.querySelectorAll('.cancel'))button.onclick=()=>list(page).catch(message);
+form('customerForm',async()=>{
+ const data={};
+ for(const key of ['name','phone','email','address']){
+  data[key]=el('customerForm').elements.namedItem(key).value.trim();
+  if(!data[key])throw Error('Fill in all customer details.');
+ }
+ const customer=await api('/api/customers',data);
+ await focusCustomer(customer.id,data.phone);
+});
+let buyer,reviewed,products=[];
+function resetQuote(){
+ reviewed=null;el('quote').replaceChildren();el('review').textContent='Review total';
+}
+el('orderForm').oninput=resetQuote;
+function fillProduct(){
+ const product=products.find(p=>String(p.id)===el('product').value);
+ el('weight').value=product?.netWeight??'';
+ el('making').value=product?.makingChargeType==='FIXED'?product.makingChargeValue:'';
+ resetQuote();
+}
+el('product').onchange=fillProduct;
+async function newOrder(b){
+ const catalog=[];
+ for(let i=0;;i++){
+  const result=await api('/api/products?active=true&size=100&page='+i);
+  catalog.push(...result.content);
+  if(i+1>=result.totalPages || !result.content.length)break;
+ }
+ if(!catalog.length && !live)catalog.push({id:1,name:'Demo item',sku:'Sandbox only',netWeight:1,makingChargeType:'FIXED',makingChargeValue:0});
+ if(!catalog.length)throw Error('Add an active product in Product Management first.');
+ buyer=b;products=catalog;el('orderForm').reset();
+ el('buyer').textContent=b.name+' · '+b.phone;
+ el('product').replaceChildren(...products.map(p=>new Option(p.name+' · '+p.sku,p.id)));
+ fillProduct();show('orderEditor');
+}
+form('orderForm',async()=>{
+ const item={productId:Number(el('product').value),quantity:Number(el('qty').value),
+  netWeight:Number(el('weight').value),ratePerGramSnapshot:Number(el('rate').value),
+  makingChargeSnapshot:Number(el('making').value)};
+ const discount=Number(el('discount').value);
+ const snapshot=JSON.stringify([buyer.customerId,item,discount]);
+ if(reviewed?.snapshot!==snapshot){
+  const bill=await api('/api/billing/calculate',{
+   items:[{productId:item.productId,netWeight:Number((item.netWeight*item.quantity).toFixed(3)),
+    ratePerGram:item.ratePerGramSnapshot,makingChargeType:'FIXED',
+    makingChargeValue:Number((item.makingChargeSnapshot*item.quantity).toFixed(2))}],
+   discountType:discount?'FLAT':'NONE',discountValue:discount});
+  if(bill.grandTotal<1 || bill.grandTotal>=1e12)throw Error('Check the total. Minimum checkout is ₹1.');
+  el('quote').replaceChildren(metric('Subtotal',bill.subtotal),metric('Discount',bill.discount),
+    metric('Tax',bill.tax),metric('Total',bill.grandTotal));
+  reviewed={snapshot,tax:bill.tax};el('review').textContent='Create order';
+  return;
+ }
+ item.taxSnapshot=reviewed.tax;
+ await api('/api/v1/orders',{customerId:buyer.customerId,createdBy:el('email').value.trim(),
+  discountAmount:discount,items:[item]});
+ resetQuote();await focusCustomer(buyer.customerId,buyer.phone);
+});
+async function downloadBill(b){
+ const file=await api('/api/billing/invoices/'+b.invoiceId+'/print',undefined,true);
+ const link=document.createElement('a');
+ link.href=URL.createObjectURL(file);link.download=b.invoiceNumber+'.html';
+ document.body.append(link);link.click();link.remove();
+ setTimeout(()=>URL.revokeObjectURL(link.href),30000);
+}
+function paymentPreview(){
+ const amount=el('amount');
+ el('afterPayment').textContent=selected && amount.validity.valid?
+  'Balance after payment: '+money((Math.round(selected.due*100)-Math.round(amount.value*100))/100):'';
+}
+el('amount').oninput=paymentPreview;
+function card(b){
+ const item=node('article',''),line=node('div','','line'),actions=node('div','','actions');
+ const blocked=['CANCELLED','REJECTED'].includes(b.orderStatus);
+ const state=blocked?b.orderStatus:!b.invoiceId?(b.orderId?'Not billed':'No orders'):b.pending>0?'Awaiting payment':b.status==='PAID'?'Paid':b.received>0?'Partially paid':'Unpaid';
+ line.append(node('h2',b.name),node('span',state,'tag'+(state==='Paid'?'':' due')));
+ item.append(line,node('div',b.phone+' · '+b.email,'contact'),
+   node('small',[b.invoiceNumber,b.orderNumber,b.orderStatus,date(b.date)].filter(Boolean).join(' · ')));
+ if(b.invoiceId){
+  const metrics=node('div','','metrics');
+  metrics.append(metric('Bill total',b.total),metric('Net received',b.received),metric('Balance due',b.due));
+  if(b.pending>0)metrics.append(metric('Pending',b.pending));
+  item.append(metrics);
+  const history=node('ul','','history');
+  history.hidden=true;
+  async function load(){
+   const data=await api(deskPath+'/history/'+b.invoiceId);
+   history.replaceChildren();
+   if(!data.length)history.append(node('li','No payments recorded'));
+   for(const r of data){
+    const row=node('li',date(r.date)+' · #'+r.paymentId+' · '+r.method+' · '+r.status+' · '+money(r.amount)+(r.refunded?' · Refunded '+money(r.refunded):''));
+    if(r.status==='PENDING' && r.requestId && !blocked)row.append(action('Resume checkout',()=>{
+     pending={requestId:r.requestId,orderId:b.orderId,paymentId:r.paymentId,invoiceId:b.invoiceId,amount:Number(r.amount)};
+     sessionStorage.setItem(key,JSON.stringify(pending));track();
+    },''));
+    history.append(row);
+   }
+   history.hidden=false;
+  }
+  if(!blocked && b.due>=1 && !b.pending)actions.append(action('Collect '+money(b.due),()=>{
+   selected=b;show('create');el('order').value=b.orderId;
+   el('selected').textContent=b.name+' · '+b.invoiceNumber+' · Balance '+money(b.due);
+   el('amount').max=Math.min(100000,b.due);el('amount').value=Number(el('amount').max).toFixed(2);
+   el('amount').readOnly=false;el('make').textContent='Create checkout';paymentPreview();
+  },''));
+  if(b.due>0 && b.due<1)item.append(node('p','Below the ₹1 gateway minimum.'));
+  actions.append(action(b.pending?'View pending checkout':'Payment history',async()=>{
+    if(!history.hidden){history.hidden=true;return}
+    await load();
+  }));
+  actions.append(action('Download invoice',()=>downloadBill(b)));
+  item.append(actions,history);
+ }else{
+  if(b.orderId && ['PENDING','CONFIRMED','READY_FOR_BILLING'].includes(b.orderStatus))
+   actions.append(action((b.orderStatus==='PENDING'?'Confirm & bill ':'Generate invoice ')+money(b.total),async()=>{
+    if(!confirm('Generate invoice for '+b.name+' · '+b.orderNumber+' · '+money(b.total)+'?'))return;
+    await api(deskPath+'/orders/'+b.orderId+'/bill',{});await focusCustomer(b.customerId,b.phone);
+   },''));
+  item.append(actions);
+ }
+ actions.append(action('+ Create order',()=>newOrder(b),b.orderId?'link':''));
+ if(!customerId)actions.append(action('All bills for this customer',()=>{
+   customerId=b.customerId;el('query').value=b.name;el('due').checked=false;return list();
+ },'link'));
+ return item;
+}
+form('lookup',()=>{customerId=null;return list()});
+el('due').onchange=()=>list().catch(message);
+el('prev').onclick=()=>list(page-1).catch(message);
+el('more').onclick=()=>list(page+1).catch(message);
+el('clear').onclick=()=>{customerId=null;el('query').value='';el('due').checked=false;list().catch(message)};
+function back(){
+ if(busy)return;
+ stopWatching();
+ clearTimeout(timer);sessionStorage.removeItem(key);pending=null;selected=null;
+ el('error').textContent='';list(page).catch(message);
+}
+el('back').onclick=back;
+function resume(){
+ if(!pending)return list();
+ if(pending.paymentId)return track();
+ show('create');el('order').value=pending.orderId;el('amount').value=pending.amount;
+ el('amount').readOnly=true;el('make').textContent='Retry this checkout';
+ el('selected').textContent='Order '+pending.orderId+' · Retry using the same request';
 }
 form('login',async()=>{
  try{auth=(await api('/api/auth/login',{email:el('email').value.trim(),password:el('pwd').value})).accessToken}
  finally{el('pwd').value=''}
- el('access').hidden=true;el('logout').hidden=false;resume();
+ el('access').hidden=true;el('logout').hidden=false;await resume();
 });
 form('start',async()=>{
  if(!pending){
-  pending={requestId:crypto.randomUUID(),orderId:Number(el('order').value),amount:Number(el('amount').value)};
-  sessionStorage.setItem(key,JSON.stringify(pending));resume();
+  pending={requestId:crypto.randomUUID(),orderId:selected.orderId,invoiceId:selected.invoiceId,amount:Number(el('amount').value)};
+  sessionStorage.setItem(key,JSON.stringify(pending));
  }
+ el('back').disabled=true;
  let s;
  try{s=await api(root,pending)}
- catch(e){
-  try{await api(root+'/'+pending.requestId)}
-  catch(check){if(check.message==='Gateway attempt not found'){sessionStorage.removeItem(key);pending=null;for(const id of ['order','amount'])el(id).readOnly=false;el('make').textContent='Create checkout'}}
-  throw e;
- }
+ catch(e){resume();throw e}
+ finally{el('back').disabled=false}
  pending.paymentId=s.paymentId;sessionStorage.setItem(key,JSON.stringify(pending));track();
 });
+// Keep the authenticated desk open. A closed checkout only triggers a server
+// lookup, never a local payment confirmation.
+let checkoutWindow,checkoutWatch;
+function stopWatching(){
+ clearInterval(checkoutWatch);
+ checkoutWindow=null;
+}
+el('pay').onclick=event=>{
+ const url=new URL(el('pay').href);
+ if(live || url.origin!=='http://127.0.0.1:8090' || !url.pathname.startsWith('/sandbox/pay/'))return;
+ event.preventDefault();
+ if(checkoutWindow && !checkoutWindow.closed){checkoutWindow.focus();return}
+ const tab=window.open('about:blank','_blank');
+ if(!tab){message({message:'Allow pop-ups for this desk, then open checkout again.'});return}
+ tab.opener=null;
+ url.hash='return-to-desk';
+ tab.location.replace(url.href);
+ stopWatching();
+ checkoutWindow=tab;
+ checkoutWatch=setInterval(()=>{
+  if(!tab.closed || busy)return;
+  stopWatching();
+  if(pending && !el('result').hidden && el('payment').textContent!=='COMPLETED')update(true);
+ },350);
+};
 function track(){
- el('create').hidden=true;el('result').hidden=false;
+ show('result');el('pay').hidden=true;el('balance').textContent='';
+ el('title').textContent='Checking payment…';
+ for(const field of ['payment','invoice','orderState'])el(field).textContent='Checking';
  el('amountLabel').textContent='₹'+pending.amount.toFixed(2);
  el('note').textContent='Order '+pending.orderId+' · Payment '+pending.paymentId+' · Keep this tab open. Pay only once.';
  update(false);
 }
 async function update(force){
  if(busy)return;
- busy=true;clearTimeout(timer);el('refresh').disabled=true;
+ busy=true;el('next').disabled=true;clearTimeout(timer);el('refresh').disabled=true;
  let again=true;
  try{
   const path=root+'/'+pending.requestId;
@@ -102,7 +390,7 @@ async function update(force){
   if(s.test!==!live||s.paymentId!==pending.paymentId)throw Error('Checkout mismatch. Stop and check the order.');
   const p=await api('/api/payments/'+s.paymentId);
   const [i,o]=await Promise.all([api('/api/billing/invoices/'+p.invoiceId),api('/api/v1/orders/id/'+pending.orderId)]);
-  if(i.orderId!==pending.orderId||Number(p.amount)!==pending.amount)throw Error('Invoice mismatch. Check the order.');
+  if((pending.invoiceId && i.id!==pending.invoiceId)||i.orderId!==pending.orderId||Number(p.amount)!==pending.amount)throw Error('Invoice mismatch. Check the order.');
   el('payment').textContent=p.status;el('invoice').textContent=i.status;el('orderState').textContent=o.paymentStatus;
   el('pay').hidden=true;
   if(p.status==='PENDING'&&s.gatewayStatus==='pending'&&s.paymentUrl&&(!s.expiresAt||Date.parse(s.expiresAt)>Date.now())){
@@ -111,11 +399,16 @@ async function update(force){
   again=p.status==='PENDING';
   el('title').textContent=p.status==='COMPLETED'?(live?'Payment successful':'Test payment successful'):
     again?(s.gatewayStatus==='expired'?'Expired · Checking for late payment':s.gatewayStatus==='review'?'Review required':'Waiting for payment'):p.status;
-  el('next').hidden=again;el('refresh').hidden=!again;el('error').textContent='';
+  const receipts=await api('/api/payments/invoice/'+p.invoiceId);
+  const net=receipts.filter(r=>['COMPLETED','PARTIALLY_REFUNDED'].includes(r.status))
+    .reduce((sum,r)=>sum+Math.round(r.amount*100)-Math.round((r.refundedAmount||0)*100),0);
+  el('balance').textContent=i.invoiceNumber+' · Received '+money(net/100)+' · Due '+money(Math.max(0,Math.round(i.grandTotal*100)-net)/100);
+  if(!again){sessionStorage.removeItem(key);el('note').textContent='Order '+pending.orderId+' · Payment '+p.id}
+  el('refresh').hidden=!again;el('error').textContent='';
  }catch(e){el('pay').hidden=true;message(e)}
- finally{busy=false;el('refresh').disabled=false;if(again)timer=setTimeout(()=>update(false),4000)}
+ finally{busy=false;el('next').disabled=false;el('refresh').disabled=false;if(again)timer=setTimeout(()=>update(false),4000)}
 }
 el('refresh').onclick=()=>update(true);
-el('next').onclick=()=>{sessionStorage.removeItem(key);location.reload()};
+el('next').onclick=back;
 el('logout').onclick=async()=>{try{await api('/api/auth/logout',{})}finally{location.reload()}};
 </script></html>

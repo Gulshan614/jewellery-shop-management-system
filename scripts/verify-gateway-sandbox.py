@@ -2,6 +2,7 @@
 import json
 import subprocess
 import time
+import sys
 import urllib.error
 import urllib.request
 import uuid
@@ -37,10 +38,24 @@ def request(method, path, body=None, token=None, expected=200, headers=None, raw
     return json.loads(content) if content else None
 
 
+if sys.argv[1:]:
+    if sys.argv[1] != '--auto' or len(sys.argv)<3:
+        raise SystemExit('Usage: --auto SUBTOTAL [INSTALLMENT ...] (remainder collected automatically)')
+    from decimal import InvalidOperation
+    from sandbox_receipts import plan, run_demo
+    try:
+        schedule = plan(sys.argv[2:])
+    except (InvalidOperation, ValueError) as error:
+        raise SystemExit('Invalid sandbox amounts: ' + str(error))
+
 request('GET', '/api/payment-gateway/sandbox/sessions/' + str(uuid.uuid4()), expected=401)
 admin = request('POST', '/api/auth/login', {'email': 'sandbox-admin@example.test', 'password': 'Sandbox-only-password-123'})['accessToken']
 run = str(uuid.uuid4()).replace('-', '')[:12]
 customer = request('POST', '/api/customers', {'name': 'Gateway Sandbox ' + run,  'phone': '9'+str(uuid.uuid4().int % 1000000000).zfill(9), 'email': run+'@example.test', 'address': 'Sandbox only'}, admin, 201)
+
+if sys.argv[1:]:
+    run_demo(schedule, request, check, admin, customer, ROOT, PHP)
+    raise SystemExit(0)
 
 for outcome, expected in [('success', 'COMPLETED'), ('failed', 'FAILED'), ('expired', 'PENDING')]:
     order = request('POST', '/api/v1/orders', {'customerId': customer['id'], 'discountAmount': 0, 'items': [{'productId': 1, 'quantity': 1, 'netWeight': 1, 'ratePerGramSnapshot': 100, 'makingChargeSnapshot': 0, 'taxSnapshot': 3}]}, admin, 201)

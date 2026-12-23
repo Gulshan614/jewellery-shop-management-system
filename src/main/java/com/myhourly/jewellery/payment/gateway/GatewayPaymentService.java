@@ -50,6 +50,10 @@ public class GatewayPaymentService {
     }
 
     public Session start(UUID requestId, Long orderId, BigDecimal amount, String recorder) {
+        return start(requestId,orderId,amount,recorder,null);
+    }
+
+    public Session start(UUID requestId, Long orderId, BigDecimal amount, String recorder, Long invoiceId) {
         config.requireEnabled();
         if (amount == null || amount.compareTo(BigDecimal.ONE)<0 || amount.compareTo(new BigDecimal("100000"))>0
                 || amount.stripTrailingZeros().scale()>2) invalid("Gateway amount must be between INR 1 and 100000 with at most 2 decimals");
@@ -61,6 +65,8 @@ public class GatewayPaymentService {
                 if (!Objects.equals(a.orderId,orderId) || a.amount.compareTo(amount)!=0 || !a.createdBy.equals(recorder)) {
                     invalid("requestId already belongs to a different payment request");
                 }
+                if (invoiceId!=null && !invoiceId.equals(payments.getPaymentById(a.paymentId).getInvoiceId()))
+                    invalid("This checkout belongs to a different invoice");
                 return a;
             }
             var request=new PaymentRequestDto();
@@ -69,7 +75,10 @@ public class GatewayPaymentService {
             a.gatewayMode=config.mode();
             if (config.live()) a.accountId=config.accountId();
             request.setExternalReference(id);
-            a.paymentId=payments.createGatewayPayment(request,recorder,config.mode()).getId();
+            var payment=payments.createGatewayPayment(request,recorder,config.mode());
+            if (invoiceId!=null && !invoiceId.equals(payment.getInvoiceId()))
+                invalid("Invoice changed. Refresh the customer history before collecting.");
+            a.paymentId=payment.getId();
             return attempts.saveAndFlush(a);
         });
         // Network calls happen after the reservation is committed, without holding DB locks.

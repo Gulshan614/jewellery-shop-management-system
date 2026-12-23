@@ -95,10 +95,10 @@ class GatewayIntegrationTest {
     record Fixture(Order order, InvoiceResponse invoice, GatewayPaymentService.Session session) {}
     Fixture fixture() { return fixtureAmount("103"); }
     Fixture fixtureAmount(String amount) {
-        Order order=new Order(); order.setOrderNumber("GW-"+UUID.randomUUID()); order.setCustomerId(1L);
+        Order order=new Order(); order.setOrderNumber("GW-"+UUID.randomUUID()); order.setCustomerId(900000001L);
         order.setSubtotalAmount(new BigDecimal("100")); order.setTaxAmount(new BigDecimal("3")); order.setTotalAmount(new BigDecimal("103"));
         order=orders.save(order);
-        var invoice=invoices.createInvoice(new InvoiceCreateRequest(1L,order.getId(),List.of(
+        var invoice=invoices.createInvoice(new InvoiceCreateRequest(order.getCustomerId(),order.getId(),List.of(
                 new BillItemRequest(1L,BigDecimal.ONE,new BigDecimal("100"),MakingChargeType.FIXED,BigDecimal.ZERO)),DiscountType.NONE,BigDecimal.ZERO));
         var session=gateway.start(UUID.randomUUID(),order.getId(),new BigDecimal(amount),"staff@example.test");
         return new Fixture(order,invoice,session);
@@ -145,8 +145,8 @@ class GatewayIntegrationTest {
     @Test void timeoutAfterRemoteWriteRecoversWithoutSecondCharge() {
         var f=fixture(); var id=UUID.randomUUID();
         // New invoice for a distinct order because the first amount is reserved.
-        Order o=new Order();o.setOrderNumber("RETRY-"+id);o.setCustomerId(1L);o.setSubtotalAmount(BigDecimal.TEN);o.setTaxAmount(BigDecimal.ZERO);o.setTotalAmount(BigDecimal.TEN);orders.save(o);
-        invoices.createInvoice(new InvoiceCreateRequest(1L,o.getId(),List.of(new BillItemRequest(1L,BigDecimal.ONE,new BigDecimal("100"),MakingChargeType.FIXED,BigDecimal.ZERO)),DiscountType.NONE,BigDecimal.ZERO));
+        Order o=new Order();o.setOrderNumber("RETRY-"+id);o.setCustomerId(900000002L);o.setSubtotalAmount(BigDecimal.TEN);o.setTaxAmount(BigDecimal.ZERO);o.setTotalAmount(BigDecimal.TEN);orders.save(o);
+        invoices.createInvoice(new InvoiceCreateRequest(o.getCustomerId(),o.getId(),List.of(new BillItemRequest(1L,BigDecimal.ONE,new BigDecimal("100"),MakingChargeType.FIXED,BigDecimal.ZERO)),DiscountType.NONE,BigDecimal.ZERO));
         int before=posts;dropCreateResponse=true;
         assertThrows(org.springframework.web.server.ResponseStatusException.class,()->gateway.start(id,o.getId(),BigDecimal.TEN,"staff@example.test"));
         assertEquals("PENDING",gateway.get(id.toString()).paymentStatus());
@@ -206,6 +206,66 @@ class GatewayIntegrationTest {
         mvc.perform(get("/api/payment-gateway/sandbox/sessions/"+f.session.requestId()).with(user("viewer").roles("USER"))).andExpect(status().isForbidden());
         mvc.perform(get("/api/payment-gateway/sandbox/sessions/"+f.session.requestId()).with(user("staff").roles("SALES_STAFF"))).andExpect(status().isOk());
     }
+    private static final String DESK="/api/payment-gateway/sandbox/desk/";
+
+    @Test void deskRequiresStaff() throws Exception {
+        var payload=raw(Map.of("query","Demo"));
+        mvc.perform(post(DESK+"search").contentType(APPLICATION_JSON).content(payload))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(post(DESK+"search").with(user("guest").roles("USER")).contentType(APPLICATION_JSON)
+                .content(payload)).andExpect(status().isForbidden());
+    }
+
+    @Test void changedInvoiceCannotReceiveOldCheckout() {
+        var f=fixtureAmount("40");
+        assertThrows(BusinessValidationException.class,()->gateway.start(UUID.randomUUID(),f.order.getId(),
+                BigDecimal.TEN,"staff@example.test",f.invoice.id()+9999));
+        assertEquals(1,paymentRepository.findByInvoiceIdOrderByCreatedAtDesc(f.invoice.id()).size());
+    }
+
+    @Test void returningCustomerCanFindAndSettleOldBill() throws Exception {
+        var staff=user("staff").roles("SALES_STAFF");
+        String email="desk"+UUID.randomUUID().toString().substring(0,8)+"@example.test";
+        String phone="9"+String.format("%09d",new Random().nextInt(1000000000));
+        var customer=mvc.perform(post("/api/customers").with(staff).contentType(APPLICATION_JSON)
+                .content(raw(Map.of("name","Vishal Demo","phone",phone,"email",email,"address","Test desk"))))
+                .andExpect(status().isCreated()).andReturn().getResponse();
+        long customerId=json.readTree(customer.getContentAsString()).get("id").asLong();
+        var item=Map.of("quantity",1,"productId",1,"netWeight",1,"ratePerGramSnapshot",100,
+                "makingChargeSnapshot",0,"taxSnapshot",3);
+        var order=mvc.perform(post("/api/v1/orders").with(staff).contentType(APPLICATION_JSON)
+                .content(raw(Map.of("customerId",customerId,"createdBy","staff","items",List.of(item)))))
+                .andExpect(status().isCreated()).andReturn().getResponse();
+        long orderId=json.readTree(order.getContentAsString()).get("id").asLong();
+        mvc.perform(post(DESK+"orders/"+orderId+"/bill").with(staff)).andExpect(status().isOk());
+        var invoice=invoices.getActiveByOrderId(orderId);
+        var saved=orders.findById(orderId).orElseThrow();
+        assertEquals("CONFIRMED",saved.getOrderStatus().name());
+        var s=gateway.start(UUID.randomUUID(),orderId,new BigDecimal("40"),"staff",invoice.id());
+        var history=mvc.perform(get(DESK+"history/"+invoice.id()).with(staff))
+                .andExpect(status().isOk()).andReturn().getResponse();
+        assertEquals(s.requestId(),json.readTree(history.getContentAsString()).get(0).path("requestId").asText());
+        deliver(event(new Fixture(saved,invoice,s),"paid",1,UUID.randomUUID().toString()));
+        jdbc.update("update invoices set created_at=? where id=?",java.time.LocalDateTime.now().minusDays(3),invoice.id());
+        for(String term:List.of("vISHal",email,"+91 "+phone,invoice.invoiceNumber(),saved.getOrderNumber())){
+            var result=mvc.perform(post(DESK+"search").with(staff).contentType(APPLICATION_JSON)
+                    .content(raw(Map.of("query",term,"dueOnly",true)))).andExpect(status().isOk()).andReturn().getResponse();
+            var matches=json.readTree(result.getContentAsString()).path("bills");
+            var row=java.util.stream.StreamSupport.stream(matches.spliterator(),false)
+                    .filter(b->b.path("invoiceId").asLong()==invoice.id()).findFirst().orElseThrow();
+            assertEquals(customerId,row.path("customerId").asLong());
+            assertEquals(invoice.id().longValue(),row.path("invoiceId").asLong());
+            assertEquals(40,row.path("received").asInt());
+            assertEquals(63,row.path("due").asInt());
+        }
+        var next=gateway.start(UUID.randomUUID(),orderId,new BigDecimal("63"),"staff",invoice.id());
+        deliver(event(new Fixture(saved,invoice,next),"paid",1,UUID.randomUUID().toString()));
+        var search=mvc.perform(post(DESK+"search").with(staff).contentType(APPLICATION_JSON)
+                .content(raw(Map.of("query",email,"dueOnly",true)))).andExpect(status().isOk()).andReturn().getResponse();
+        assertTrue(json.readTree(search.getContentAsString()).path("bills").isEmpty());
+        assertEquals(InvoiceStatus.PAID,invoices.getById(invoice.id()).status());
+    }
+
     @Test void splitGatewayPaymentsUpdatePartialThenPaid() throws Exception {
         var first=fixtureAmount("40");
         deliver(event(first,"paid",1,UUID.randomUUID().toString()));
