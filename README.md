@@ -105,7 +105,7 @@ Under development.
 ## Payment integration branch
 
 Use `feature/payment-gateway-integration`. Review [the integration notes](docs/PAYMENT-REVIEW.md)
-before testing. Order #24 has merged. Merge Billing #3 before Payment. See the [release audit](docs/JMS-AUDIT.md).
+before testing. Order #24 and Billing #3 are in main. See the [release audit](docs/JMS-AUDIT.md).
 
 - Payment creation, reading, confirmation, failure and cancellation allow ADMIN
   and SALES_STAFF. Refunds allow ADMIN only.

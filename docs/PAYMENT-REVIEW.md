@@ -1,6 +1,6 @@
 # Payment integration review
 
-See [staging and verification](PAYMENT-DEPLOYMENT.md). Includes Billing #3 on top of main after the Order #24 merge. Payment uses
+See [staging and verification](PAYMENT-DEPLOYMENT.md). Based on main after Order #24 and Billing #3 merged. Payment uses
 OrderService.updatePaymentStatus and skips repeated states. A confirmed order
 supplies prices and customer details to Billing through `{"orderId":123}`.
 A second active invoice returns 409. Payment history excludes pending amounts

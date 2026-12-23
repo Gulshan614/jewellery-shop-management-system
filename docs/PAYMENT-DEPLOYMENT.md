@@ -1,10 +1,9 @@
 # Payment staging candidate
 
-Source revision `7663278ebf0b` includes Billing `fdb29aa` and Order `9175732` on main `f784532`.
+Source revision `a88ce5e7a5df` includes Billing `fdb29aa` and Order `9175732` on main `27a756f`.
 This is the JMS backend with static payment pages. The Laravel gateway is a
 separate service. Keep live collection disabled until the release checks in
-[the audit](JMS-AUDIT.md) pass, Billing #3 is integrated into
-main, and the release has passed QA on the intended environment.
+[the audit](JMS-AUDIT.md) pass and QA verifies the release on the intended environment.
 
 ## Build and verify
 
