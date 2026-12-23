@@ -248,7 +248,7 @@ el('amount').oninput=paymentPreview;
 function card(b){
  const item=node('article',''),line=node('div','','line'),actions=node('div','','actions');
  const blocked=['CANCELLED','REJECTED'].includes(b.orderStatus);
- const state=blocked?b.orderStatus:!b.invoiceId?(b.orderId?'Not billed':'No orders'):b.pending>0?'Awaiting payment':b.status==='PAID'?'Paid':b.received>0?'Partially paid':'Unpaid';
+ const state=b.paymentStatus==='REFUNDED'?'Refunded':blocked?b.orderStatus:!b.invoiceId?(b.orderId?'Not billed':'No orders'):b.pending>0?'Awaiting payment':b.status==='PAID'?'Paid':b.received>0?'Partially paid':'Unpaid';
  line.append(node('h2',b.name),node('span',state,'tag'+(state==='Paid'?'':' due')));
  item.append(line,node('div',b.phone+' · '+b.email,'contact'),
    node('small',[b.invoiceNumber,b.orderNumber,b.orderStatus,date(b.date)].filter(Boolean).join(' · ')));

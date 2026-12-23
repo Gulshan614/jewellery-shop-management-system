@@ -1,6 +1,6 @@
 $kind: http-request
 name: "Create payment for cancellation check"
-order: 33000
+order: 27330
 method: POST
 url: "{{base_url}}/api/payments"
 auth:

@@ -129,7 +129,7 @@ class GatewayIntegrationTest extends com.myhourly.jewellery.payment.support.Orde
     }
     @Autowired GatewayRetryConfig retryConfig;
 
-    @Test void anonymousWebhookRetainsPaidEventUntilAuthenticatedReconciliation() throws Exception {
+    @Test void anonymousWebhookSettlesWithSystemAudit() throws Exception {
         var f=fixture();
         String id=UUID.randomUUID().toString();
         var event=event(f,"paid",1,id);
@@ -139,13 +139,11 @@ class GatewayIntegrationTest extends com.myhourly.jewellery.payment.support.Orde
                 .contentType(APPLICATION_JSON).content(body)
                 .header("X-Signature",signature(body,Instant.now().getEpochSecond())))
                 .andExpect(status().isOk());
-        assertFalse(events.findById(id).orElseThrow().processed);
-        assertEquals("PENDING",gateway.get(f.session.requestId()).paymentStatus());
-        assertEquals(InvoiceStatus.GENERATED,invoices.getById(f.invoice.id()).status());
-        settleAtDesk(f);
+        assertTrue(events.findById(id).orElseThrow().processed);
+        assertSystemSettlement(f);
     }
 
-    @Test void scheduledLookupWithoutUserKeepsPaymentRecoverable() throws Exception {
+    @Test void scheduledLookupSettlesWithoutUser() throws Exception {
         var f=fixture();
         var a=attempts.findById(f.session.requestId()).orElseThrow();
         a.nextPoll=Instant.now().minusSeconds(30);
@@ -154,9 +152,7 @@ class GatewayIntegrationTest extends com.myhourly.jewellery.payment.support.Orde
         lookups.remove(a.gatewayOrderId);
         java.util.concurrent.CompletableFuture.runAsync(retryConfig::retry).get(15,java.util.concurrent.TimeUnit.SECONDS);
         assertTrue(lookups.contains(a.gatewayOrderId));
-        assertEquals("PENDING",gateway.get(f.session.requestId()).paymentStatus());
-        assertEquals(InvoiceStatus.GENERATED,invoices.getById(f.invoice.id()).status());
-        settleAtDesk(f);
+        assertSystemSettlement(f);
     }
 
     private void paidSnapshot(Fixture f) {
@@ -166,13 +162,23 @@ class GatewayIntegrationTest extends com.myhourly.jewellery.payment.support.Orde
         data.put("paid_at",Instant.now().toString());
     }
 
-    private void settleAtDesk(Fixture f) throws Exception {
-        paidSnapshot(f);
-        mvc.perform(post("/api/payment-gateway/sandbox/sessions/"+f.session.requestId()+"/reconcile")
-                .with(user(ADMIN).roles("ADMIN"))).andExpect(status().isOk());
+    private void assertSystemSettlement(Fixture f) {
+        assertEquals("system:payment-gateway", orders.findById(f.order.getId()).orElseThrow().getUpdatedBy());
+        assertEquals(1, jdbc.queryForObject("""
+                select count(*) from audit_logs where target_id=? and action='ORDER_PAYMENT_STATUS_CHANGED'
+                and actor_email='system:payment-gateway' and actor_user_id is null
+                """, Integer.class, f.order.getId()));
         assertEquals("COMPLETED",gateway.get(f.session.requestId()).paymentStatus());
         assertEquals(InvoiceStatus.PAID,invoices.getById(f.invoice.id()).status());
         assertEquals("PAID",orders.findById(f.order.getId()).orElseThrow().getPaymentStatus().name());
+    }
+
+    @Test void interactiveReconciliationUsesRealActor() throws Exception {
+        var f=fixture();
+        paidSnapshot(f);
+        mvc.perform(post("/api/payment-gateway/sandbox/sessions/"+f.session.requestId()+"/reconcile")
+                .with(user(ADMIN).roles("ADMIN"))).andExpect(status().isOk());
+        assertEquals(ADMIN,orders.findById(f.order.getId()).orElseThrow().getUpdatedBy());
     }
 
     @Test void manualEndpointsCannotBypassGateway() {

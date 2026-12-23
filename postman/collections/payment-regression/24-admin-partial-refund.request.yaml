@@ -1,6 +1,6 @@
 $kind: http-request
-name: "Block partial refund of paid order"
-order: 24000
+name: "Admin partial refund of paid order"
+order: 22000
 method: POST
 url: "{{base_url}}/api/payments/{{second_payment_id}}/refund"
 headers:
@@ -16,4 +16,4 @@ scripts:
   - type: afterResponse
     language: text/javascript
     code: |-
-      pm.test("HTTP 400", () => pm.response.to.have.status(400));
+      pm.test("HTTP 200", () => pm.response.to.have.status(200));

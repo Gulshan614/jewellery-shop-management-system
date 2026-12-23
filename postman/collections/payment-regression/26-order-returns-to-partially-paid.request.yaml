@@ -1,5 +1,5 @@
 $kind: http-request
-name: "Order remains paid"
+name: "Order returns to partial"
 order: 26000
 method: GET
 url: "{{base_url}}/api/orders/{{order_id}}"
@@ -14,4 +14,4 @@ scripts:
     code: |-
       pm.test("HTTP 200", () => pm.response.to.have.status(200));
       const data = pm.response.json();
-      pm.test("Order payment status is PAID", () => pm.expect(data.paymentStatus).to.eql("PAID"));
+      pm.test("Order payment status is PARTIALLY_PAID", () => pm.expect(data.paymentStatus).to.eql("PARTIALLY_PAID"));

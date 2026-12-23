@@ -108,9 +108,14 @@ class PaymentOrderBillingIntegrationTest extends com.myhourly.jewellery.payment.
         assertOrderStatus(orderId, "PAID");
         assertEquals(InvoiceStatus.PAID, invoices.getById(invoiceId).status());
         mvc.perform(post("/api/payments/"+second+"/refund").header("Authorization",auth)
-                .contentType(APPLICATION_JSON).content("{\"amount\":130,\"reason\":\"Partial refund blocked\"}"))
-                .andExpect(status().isBadRequest());
-        assertEquals(0, payments.getPaymentById(second).getRefundedAmount().signum());
+                .contentType(APPLICATION_JSON).content("{\"amount\":130,\"reason\":\"Partial return\"}"))
+                .andExpect(status().isOk());
+        assertEquals(0, payments.getPaymentById(second).getRefundedAmount().compareTo(new BigDecimal("130")));
+        assertOrderStatus(orderId, "PARTIALLY_PAID");
+        assertEquals(InvoiceStatus.GENERATED, invoices.getById(invoiceId).status());
+        long remaining = createOverHttp(auth, orderId, "130");
+        mvc.perform(post("/api/payments/" + remaining + "/confirm").header("Authorization", auth))
+                .andExpect(status().isOk());
         assertOrderStatus(orderId, "PAID");
         assertEquals(InvoiceStatus.PAID, invoices.getById(invoiceId).status());
         mvc.perform(get("/api/payments/pending").header("Authorization", auth))
@@ -120,8 +125,9 @@ class PaymentOrderBillingIntegrationTest extends com.myhourly.jewellery.payment.
     @Test
     void missingOrderRollsBackConfirmationAndInvoicePaidStatus() {
         InvoiceResponse invoice = invoiceFor(order().getId());
-        orders.deleteById(invoice.orderId());
         long paymentId = create(invoice.orderId(), "1030", "staff@example.test");
+        orders.deleteById(invoice.orderId());
+        assertThrows(ResourceNotFoundException.class, () -> create(invoice.orderId(), "1", ADMIN));
         var error = assertThrows(BusinessValidationException.class, () -> payments.confirmPayment(paymentId));
         assertTrue(error.getMessage().contains("Order not found"));
         assertEquals(PaymentStatus.PENDING, payments.getPaymentById(paymentId).getStatus());
@@ -250,6 +256,32 @@ class PaymentOrderBillingIntegrationTest extends com.myhourly.jewellery.payment.
     }
 
     @Test
+    void concurrentReservationsCannotExceedOneInvoice() throws Exception {
+        long id = order().getId();
+        var bill = invoiceFor(id);
+        var gate = new java.util.concurrent.CyclicBarrier(6);
+        try (var pool = java.util.concurrent.Executors.newFixedThreadPool(6)) {
+            var jobs = new java.util.ArrayList<java.util.concurrent.Future<Boolean>>();
+            for (int i = 0; i < 6; i++) {
+                jobs.add(pool.submit(() -> {
+                    gate.await(10, java.util.concurrent.TimeUnit.SECONDS);
+                    try {
+                        create(id, "600", ADMIN);
+                        return true;
+                    } catch (BusinessValidationException ex) {
+                        assertTrue(ex.getMessage().contains("outstanding"));
+                        return false;
+                    }
+                }));
+            }
+            int accepted = 0;
+            for (var job : jobs) if (job.get(20, java.util.concurrent.TimeUnit.SECONDS)) accepted++;
+            assertEquals(1, accepted);
+            assertEquals(1, paymentRepository.findByInvoiceIdOrderByCreatedAtDesc(bill.id()).size());
+        }
+    }
+
+    @Test
     void adminFullRefundReopensInvoice() throws Exception {
         Order order=order();
         var invoice=invoiceFor(order.getId());
@@ -259,6 +291,7 @@ class PaymentOrderBillingIntegrationTest extends com.myhourly.jewellery.payment.
                 .content("{\"amount\":1030,\"reason\":\"Return\"}"))
                 .andExpect(status().isOk());
         assertOrderStatus(order.getId(),"REFUNDED");
+        assertThrows(BusinessValidationException.class, () -> create(order.getId(), "1", ADMIN));
         assertEquals(InvoiceStatus.GENERATED,invoices.getById(invoice.id()).status());
     }
 }

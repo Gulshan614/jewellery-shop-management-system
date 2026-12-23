@@ -17,8 +17,25 @@ public class OrderPaymentStatusAdapter implements OrderPaymentStatusUpdater {
     }
 
     @Override
+    public boolean closedForCollection(Long orderId) {
+        var order = orders.getById(orderId);
+        return order.paymentStatus() == PaymentStatus.REFUNDED ||
+                order.orderStatus() == OrderStatus.CANCELLED || order.orderStatus() == OrderStatus.REJECTED;
+    }
+
+    @Override
     @Transactional
     public void updatePaymentStatus(Long orderId, OrderPaymentStatus status) {
+        sync(orderId, status, false);
+    }
+
+    @Override
+    @Transactional
+    public void updateFromGateway(Long orderId, OrderPaymentStatus status) {
+        sync(orderId, status, true);
+    }
+
+    private void sync(Long orderId, OrderPaymentStatus status, boolean background) {
         var order = orders.getById(orderId);
         var target = PaymentStatus.valueOf(status.name());
         if (target != PaymentStatus.REFUNDED &&
@@ -26,9 +43,10 @@ public class OrderPaymentStatusAdapter implements OrderPaymentStatusUpdater {
             throw new BusinessValidationException("Cannot accept payment on a " + order.orderStatus() + " order");
         }
         if (order.paymentStatus() == target) return;
-        if (order.paymentStatus() == PaymentStatus.PAID && target == PaymentStatus.PARTIALLY_PAID) {
-            throw new BusinessValidationException("Order rules do not yet allow partial refunds of paid orders");
+        if (background) {
+            orders.updatePaymentStatusFromSystem(orderId, target, "payment-gateway");
+        } else {
+            orders.updatePaymentStatus(orderId, target);
         }
-        orders.updatePaymentStatus(orderId, target);
     }
 }

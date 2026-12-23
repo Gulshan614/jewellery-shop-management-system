@@ -31,6 +31,8 @@ public class GatewayPaymentService {
             ObjectMapper json, PlatformTransactionManager manager) {
         this.config=config; this.attempts=attempts; this.events=events; this.payments=payments;
         this.client=client; this.json=json; this.tx=new TransactionTemplate(manager);
+        // Re-read committed receipts after waiting for another checkout's invoice lock.
+        this.tx.setIsolationLevel(TransactionTemplate.ISOLATION_READ_COMMITTED);
     }
 
     public record Session(String requestId, Long paymentId, String gatewayOrderId, String paymentUrl,
@@ -82,7 +84,7 @@ public class GatewayPaymentService {
             return attempts.saveAndFlush(a);
         });
         // Network calls happen after the reservation is committed, without holding DB locks.
-        if (attempt.gatewayOrderId==null) applySnapshot(id,client.create(attempt));
+        if (attempt.gatewayOrderId==null) applySnapshot(id,client.create(attempt),false);
         else if (attempt.checkoutUrl==null) return reconcile(id);
         return get(id);
     }
@@ -96,6 +98,10 @@ public class GatewayPaymentService {
     }
 
     public Session reconcile(String id) {
+        return reconcile(id, false);
+    }
+
+    private Session reconcile(String id, boolean background) {
         config.requireEnabled();
         var a=attempts.findById(id).orElseThrow(() -> new ResourceNotFoundException("Gateway attempt not found"));
         checkMode(a);
@@ -103,7 +109,7 @@ public class GatewayPaymentService {
         tx.executeWithoutResult(t -> { var locked=lock(id); locked.nextPoll=Instant.now().plusSeconds(60); });
         var snapshot=client.lookup(a.gatewayOrderId==null?a.id:a.gatewayOrderId);
         if (snapshot==null && a.gatewayOrderId!=null) invalid("Previously created gateway session is missing; investigate before collecting again");
-        if (snapshot==null) applySnapshot(id,client.create(a)); else applySnapshot(id,snapshot);
+        applySnapshot(id, snapshot == null ? client.create(a) : snapshot, background);
         return get(id);
     }
 
@@ -153,7 +159,7 @@ public class GatewayPaymentService {
                 if (seq>a.lastSequence) {
                     if (config.live() && "paid".equals(text(payload.path("data"),"status"))
                             && !"paid".equals(text(snapshot,"status"))) invalid("Waiting for gateway payment confirmation");
-                    apply(a,config.live()?snapshot:payload.get("data"));
+                    apply(a,config.live()?snapshot:payload.get("data"),true);
                     a.lastSequence=seq;
                 }
                 e.processed=true; e.lastError=null;
@@ -176,7 +182,7 @@ public class GatewayPaymentService {
         for (var event:events.findTop20ByProcessedFalseAndNextTryBeforeOrderByNextTryAsc(Instant.now())) process(event.id);
         for (var a:attempts.findTop20ByStateInAndNextPollBeforeOrderByNextPollAsc(
                 UNRESOLVED,Instant.now())) {
-            try { reconcile(a.id); }
+            try { reconcile(a.id, true); }
             catch (RuntimeException ex) {
                 org.slf4j.LoggerFactory.getLogger(GatewayPaymentService.class)
                         .warn("Gateway reconciliation pending for payment {} ({})",a.paymentId,ex.getClass().getSimpleName());
@@ -184,11 +190,11 @@ public class GatewayPaymentService {
         }
     }
 
-    private void applySnapshot(String id, JsonNode data) {
-        tx.executeWithoutResult(t -> apply(lock(id),data));
+    private void applySnapshot(String id, JsonNode data, boolean background) {
+        tx.executeWithoutResult(t -> apply(lock(id),data,background));
     }
 
-    private void apply(GatewayAttempt a, JsonNode data) {
+    private void apply(GatewayAttempt a, JsonNode data, boolean background) {
         validate(a,data);
         String status=text(data,"status");
         if (!Set.of("pending","paid","failed","expired","review").contains(status)) invalid("Unknown gateway state");
@@ -213,7 +219,7 @@ public class GatewayPaymentService {
                 try { java.time.OffsetDateTime.parse(text(data,"paid_at")); }
                 catch (java.time.DateTimeException ex) { invalid("Invalid provider payment timestamp"); }
             } else if (!"sandbox".equals(text(data,"verified_by"))) invalid("Expected sandbox verification");
-            payments.confirmGatewayPayment(a.paymentId);
+            payments.confirmGatewayPayment(a.paymentId, background);
         } else if (status.equals("failed") && local==com.myhourly.jewellery.payment.enums.PaymentStatus.PENDING) {
             payments.failGatewayPayment(a.paymentId);
         }

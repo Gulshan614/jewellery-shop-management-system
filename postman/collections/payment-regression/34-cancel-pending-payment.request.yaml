@@ -1,6 +1,6 @@
 $kind: http-request
 name: "Cancel pending payment"
-order: 34000
+order: 27340
 method: POST
 url: "{{base_url}}/api/payments/{{cancelled_payment_id}}/cancel"
 auth:

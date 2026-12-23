@@ -1,6 +1,6 @@
 $kind: http-request
-name: "Order stays refunded after fail and cancel"
-order: 35000
+name: "Order stays unpaid after fail and cancel"
+order: 27350
 method: GET
 url: "{{base_url}}/api/orders/{{order_id}}"
 auth:
@@ -14,4 +14,4 @@ scripts:
     code: |-
       pm.test("HTTP 200", () => pm.response.to.have.status(200));
       const data = pm.response.json();
-      pm.test("Order payment status is REFUNDED", () => pm.expect(data.paymentStatus).to.eql("REFUNDED"));
+      pm.test("Order payment status is UNPAID", () => pm.expect(data.paymentStatus).to.eql("UNPAID"));

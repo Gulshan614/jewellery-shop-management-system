@@ -85,10 +85,8 @@ class GatewayLiveContractTest extends com.myhourly.jewellery.payment.support.Ord
         gateway.process(eventId);
         assertFalse(events.findById(eventId).orElseThrow().processed);
         assertEquals("PENDING",gateway.get(id.toString()).paymentStatus());
-        when(client.lookup(ref)).thenReturn(paid("provider"));
-        mvc.perform(post(root+"/sessions/"+id+"/reconcile").with(user(ADMIN).roles("ADMIN")))
-                .andExpect(status().isOk());
-        gateway.process(eventId);
+        java.util.concurrent.CompletableFuture.runAsync(() -> gateway.process(eventId)).get(15,java.util.concurrent.TimeUnit.SECONDS);
+        assertEquals("system:payment-gateway", orders.findById(orderId).orElseThrow().getUpdatedBy());
         assertTrue(events.findById(eventId).orElseThrow().processed);
         assertEquals("COMPLETED",gateway.get(id.toString()).paymentStatus());
         assertEquals(InvoiceStatus.PAID,invoices.getById(invoiceId).status());

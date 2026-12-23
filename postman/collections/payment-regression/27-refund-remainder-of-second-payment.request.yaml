@@ -1,5 +1,5 @@
 $kind: http-request
-name: "Block single installment refund of paid order"
+name: "Reject refund exceeding remaining amount"
 order: 27000
 method: POST
 url: "{{base_url}}/api/payments/{{second_payment_id}}/refund"

@@ -69,7 +69,6 @@ def run_demo(schedule, request, check, admin, customer, root, php):
         for _ in range(2):
             request('POST', '/api/payment-gateway/sandbox/webhook', raw=event['body'].encode(),
                     headers={'X-Signature': event['signature']})
-        request('POST', sessions+'/'+key+'/reconcile', token=admin)
         payment = request('GET', '/api/payments/'+str(session['paymentId']), token=admin)
         check(payment['test'] is True and payment['status']=='COMPLETED'
               and money(payment['amount']) == amount, 'Confirmed test receipt')

@@ -61,9 +61,12 @@ public class InvoiceHtmlRenderer {
                 .append("<div class=\"grand\"><span>Grand total</span><span>").append(invoice.grandTotal()).append("</span></div>");
         if (receipts != null && invoice.status() != com.myhourly.jewellery.billing.enums.InvoiceStatus.CANCELLED) {
             var received = receipts.receivedForInvoice(invoice.id()).setScale(2);
-            var due = invoice.grandTotal().subtract(received).max(java.math.BigDecimal.ZERO).setScale(2);
+            var closed = invoice.status() == com.myhourly.jewellery.billing.enums.InvoiceStatus.CANCELLED
+                    || receipts.closedForCollection(invoice.orderId());
+            var due = closed ? java.math.BigDecimal.ZERO.setScale(2) : invoice.grandTotal().subtract(received).max(java.math.BigDecimal.ZERO).setScale(2);
             html.append("<div><span>Net received</span><span>").append(received.toPlainString()).append("</span></div>")
                 .append("<div class=\"grand\"><span>Balance due</span><span>").append(due.toPlainString()).append("</span></div>");
+            if (closed) html.append("<p>Closed for collection</p>");
             if (received.signum() > 0 && due.signum() > 0) html.append("<p>Partially paid</p>");
         }
         html.append("</div></body></html>");

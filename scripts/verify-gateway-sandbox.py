@@ -75,8 +75,8 @@ for outcome, expected in [('success', 'COMPLETED'), ('failed', 'FAILED'), ('expi
     request('POST', path, raw=event['body'].encode(), expected=401)
     for _ in range(2):
         request('POST', path, raw=event['body'].encode(), headers={'X-Signature': event['signature']})
-    result = request('POST', '/api/payment-gateway/sandbox/sessions/' + body['requestId'] + '/reconcile', token=admin)
-    check(result['paymentStatus'] == expected, outcome + ': signed callback and authenticated reconciliation')
+    result = request('GET', '/api/payment-gateway/sandbox/sessions/' + body['requestId'], token=admin)
+    check(result['paymentStatus'] == expected, outcome + ': signed callback without staff reconciliation')
     payment = request('GET', '/api/payments/' + str(session['paymentId']), token=admin)
     check(payment['test'] is True, outcome + ': normal Payment response is explicitly marked test')
     result = request('POST', '/api/payment-gateway/sandbox/sessions/' + body['requestId'] + '/reconcile', token=admin)

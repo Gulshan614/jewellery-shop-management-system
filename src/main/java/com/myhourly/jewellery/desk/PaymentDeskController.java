@@ -45,7 +45,7 @@ public class PaymentDeskController {
     public record Bill(long customerId, String name, String phone, String email, Long orderId,
                        String orderNumber, String orderStatus, Long invoiceId, String invoiceNumber,
                        LocalDateTime date, String status, BigDecimal total, BigDecimal received,
-                       BigDecimal due, BigDecimal pending) {}
+                       BigDecimal due, BigDecimal pending, String paymentStatus) {}
     public record Page(List<Bill> bills, boolean more) {}
 
     // Keep contact details out of URL logs. Page the matches, not the entire customer database.
@@ -58,7 +58,7 @@ public class PaymentDeskController {
         String sql="""
             select c.id,c.name,c.phone,c.email,o.id,o.order_number,o.order_status,
                    i.id,i.invoice_number,coalesce(i.created_at,o.created_at,c.created_at),i.status,
-                   coalesce(i.grand_total,o.total_amount,0),coalesce(r.received,0),coalesce(r.reserved,0)
+                   coalesce(i.grand_total,o.total_amount,0),coalesce(r.received,0),coalesce(r.reserved,0),o.payment_status
             from customers c left join orders o on o.customer_id=c.id
             left join invoices i on i.order_id=o.id and i.customer_id=c.id and i.status<>'CANCELLED'
             left join (
@@ -70,7 +70,7 @@ public class PaymentDeskController {
             where (locate(?,lower(c.name))>0 or locate(?,c.phone)>0 or locate(?,lower(c.email))>0
                    or locate(?,lower(i.invoice_number))>0 or locate(?,lower(o.order_number))>0)
             """ + (search.customerId()==null ? "" : " and c.id=? ") +
-            (search.dueOnly() ? " and i.status='GENERATED' and i.grand_total>coalesce(r.received,0) " : "") +
+            (search.dueOnly() ? " and i.status='GENERATED' and o.payment_status<>'REFUNDED' and i.grand_total>coalesce(r.received,0) " : "") +
             " order by coalesce(i.created_at,o.created_at,c.created_at) desc,c.id desc,o.id desc,i.id desc limit 13 offset ?";
         var params=new java.util.ArrayList<Object>(List.of(term,phone,term,term,term));
         if(search.customerId()!=null) params.add(search.customerId());
@@ -80,8 +80,8 @@ public class PaymentDeskController {
             return new Bill(rs.getLong(1),rs.getString(2),rs.getString(3),rs.getString(4),
                 rs.getObject(5,Long.class),rs.getString(6),rs.getString(7),rs.getObject(8,Long.class),
                 rs.getString(9),rs.getObject(10,LocalDateTime.class),rs.getString(11),total,received,
-                "GENERATED".equals(rs.getString(11)) ? total.subtract(received).max(BigDecimal.ZERO) : BigDecimal.ZERO,
-                rs.getBigDecimal(14));
+                "GENERATED".equals(rs.getString(11)) && !"REFUNDED".equals(rs.getString(15)) ? total.subtract(received).max(BigDecimal.ZERO) : BigDecimal.ZERO,
+                rs.getBigDecimal(14),rs.getString(15));
         },params.toArray());
         return new Page(rows.stream().limit(12).toList(),rows.size()>12);
     }

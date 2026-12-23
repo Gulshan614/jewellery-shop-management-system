@@ -1,6 +1,6 @@
 $kind: http-request
 name: "Create payment for failure check"
-order: 31000
+order: 27310
 method: POST
 url: "{{base_url}}/api/payments"
 auth:

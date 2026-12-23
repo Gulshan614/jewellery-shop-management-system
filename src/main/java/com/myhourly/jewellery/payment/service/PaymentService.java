@@ -21,6 +21,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.annotation.Isolation;
 
 @Service
 public class PaymentService implements com.myhourly.jewellery.billing.service.InvoiceReceipts {
@@ -31,6 +32,17 @@ public class PaymentService implements com.myhourly.jewellery.billing.service.In
         return netAmount(invoiceId, SUCCESSFUL_STATUSES);
     }
 
+    private void requireCollectible(Long orderId) {
+        if (orderPaymentStatusUpdater.closedForCollection(orderId)) {
+            throw new BusinessValidationException("This order is closed for collections");
+        }
+    }
+
+    @Override
+    public boolean closedForCollection(Long orderId) {
+        return orderPaymentStatusUpdater.closedForCollection(orderId);
+    }
+
     public record Balance(Long orderId, BigDecimal total, BigDecimal received, BigDecimal due) {}
 
     @Transactional(readOnly = true)
@@ -38,7 +50,8 @@ public class PaymentService implements com.myhourly.jewellery.billing.service.In
         var invoice = invoiceService.getById(invoiceId);
         var received = receivedForInvoice(invoiceId);
         return new Balance(invoice.orderId(), invoice.grandTotal(), received,
-                invoice.grandTotal().subtract(received).max(BigDecimal.ZERO));
+                invoice.status() == InvoiceStatus.CANCELLED || closedForCollection(invoice.orderId())
+                        ? BigDecimal.ZERO : invoice.grandTotal().subtract(received).max(BigDecimal.ZERO));
     }
 
 
@@ -72,7 +85,7 @@ public class PaymentService implements com.myhourly.jewellery.billing.service.In
         this.orderPaymentStatusUpdater = orderPaymentStatusUpdater;
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public PaymentResponseDto createPayment(
             PaymentRequestDto request,
             String createdBy) {
@@ -80,12 +93,12 @@ public class PaymentService implements com.myhourly.jewellery.billing.service.In
         return createPaymentInternal(request, createdBy, null, null);
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public PaymentResponseDto createGatewayPayment(PaymentRequestDto request, String createdBy, String mode) {
         return createPaymentInternal(request, createdBy, mode, null);
     }
 
-    @Transactional(isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public Payment startPersonalUpi(Long orderId, String recorder, String token) {
         var prior = paymentRepository.findByPersonalUpiToken(token);
         if (prior.isPresent()) {
@@ -98,6 +111,7 @@ public class PaymentService implements com.myhourly.jewellery.billing.service.In
         // Serialize desks on this bill. Reuse the original token after a refresh.
         InvoiceResponse invoice = invoiceService.getByIdForUpdate(invoiceService.getActiveByOrderId(orderId).id());
         requireGenerated(invoice);
+        requireCollectible(orderId);
         for (Payment existing : paymentRepository.findByInvoiceIdOrderByCreatedAtDesc(invoice.id())) {
             if (existing.getStatus() != PaymentStatus.PENDING) continue;
             if (existing.getPersonalUpiToken() != null) return existing;
@@ -137,6 +151,7 @@ public class PaymentService implements com.myhourly.jewellery.billing.service.In
                 invoiceService.getActiveByOrderId(request.getOrderId()).id());
 
         requireGenerated(invoice);
+        requireCollectible(request.getOrderId());
 
         BigDecimal outstanding = invoice.grandTotal().subtract(
                 netAmount(invoice.id(), RESERVED_STATUSES));
@@ -213,25 +228,27 @@ public class PaymentService implements com.myhourly.jewellery.billing.service.In
     }
 
     // PENDING -> COMPLETED (payment confirmed by the configured process)
-    @Transactional
+    private enum Confirmation { STAFF, DESK_GATEWAY, BACKGROUND_GATEWAY }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public PaymentResponseDto confirmPayment(Long id) {
-        return confirmInternal(id, false, null, null, null);
+        return confirmInternal(id, Confirmation.STAFF, null, null, null);
     }
 
-    @Transactional
-    public PaymentResponseDto confirmGatewayPayment(Long id) {
-        return confirmInternal(id, true, null, null, null);
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public PaymentResponseDto confirmGatewayPayment(Long id, boolean background) {
+        return confirmInternal(id, background ? Confirmation.BACKGROUND_GATEWAY : Confirmation.DESK_GATEWAY, null, null, null);
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     @org.springframework.security.access.prepost.PreAuthorize("hasRole('ADMIN')")
     public PaymentResponseDto verifyPersonalUpi(Long id, String reference, String admin, BigDecimal credit) {
-        return confirmInternal(id, false, reference, admin, credit);
+        return confirmInternal(id, Confirmation.STAFF, reference, admin, credit);
     }
 
-    private PaymentResponseDto confirmInternal(Long id, boolean gateway, String reference, String admin, BigDecimal credit) {
+    private PaymentResponseDto confirmInternal(Long id, Confirmation channel, String reference, String admin, BigDecimal credit) {
         Payment payment = lockPending(id, PaymentStatus.COMPLETED);
-        if (payment.isGatewayManaged() != gateway) {
+        if (payment.isGatewayManaged() != (channel != Confirmation.STAFF)) {
             throw new BusinessValidationException("Gateway payments require verified gateway processing");
         }
 
@@ -269,26 +286,26 @@ public class PaymentService implements com.myhourly.jewellery.billing.service.In
             invoiceService.updateStatus(invoice.id(), InvoiceStatus.PAID);
         }
 
-        syncOrderPaymentStatus(payment.getId(), invoice);
+        syncOrderPaymentStatus(payment.getId(), invoice, channel == Confirmation.BACKGROUND_GATEWAY);
 
         return response;
     }
 
     // PENDING -> FAILED
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public PaymentResponseDto failPayment(Long id) {
         Payment payment = changePendingStatus(id, PaymentStatus.FAILED);
         return saveAndMap(payment);
     }
 
     // PENDING -> CANCELLED
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public PaymentResponseDto cancelPayment(Long id) {
         Payment payment = changePendingStatus(id, PaymentStatus.CANCELLED);
         return saveAndMap(payment);
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public PaymentResponseDto recordRefund(
             Long id,
             BigDecimal refundAmount,
@@ -372,7 +389,7 @@ public class PaymentService implements com.myhourly.jewellery.billing.service.In
             invoiceService.markUnpaid(invoice.id());
         }
 
-        syncOrderPaymentStatus(payment.getId(), invoice);
+        syncOrderPaymentStatus(payment.getId(), invoice, false);
 
         return response;
     }
@@ -384,7 +401,7 @@ public class PaymentService implements com.myhourly.jewellery.billing.service.In
     // again once the order problem is fixed) and the failure is logged with
     // both ids so the stuck payment can be found.
     private void syncOrderPaymentStatus(Long paymentId,
-                                        InvoiceResponse invoice) {
+                                        InvoiceResponse invoice, boolean background) {
         BigDecimal received = netAmount(invoice.id(), SUCCESSFUL_STATUSES);
 
         OrderPaymentStatus status;
@@ -399,8 +416,11 @@ public class PaymentService implements com.myhourly.jewellery.billing.service.In
         }
 
         try {
-            orderPaymentStatusUpdater.updatePaymentStatus(
-                    invoice.orderId(), status);
+            if (background) {
+                orderPaymentStatusUpdater.updateFromGateway(invoice.orderId(), status);
+            } else {
+                orderPaymentStatusUpdater.updatePaymentStatus(invoice.orderId(), status);
+            }
         } catch (RuntimeException ex) {
             String reason = ex.getMessage() == null
                     ? ex.getClass().getSimpleName()
@@ -425,7 +445,7 @@ public class PaymentService implements com.myhourly.jewellery.billing.service.In
         return PaymentMapper.toResponseDto(saved);
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     @org.springframework.security.access.prepost.PreAuthorize("hasRole('ADMIN')")
     public void cancelPersonalUpi(Long id) {
         Payment payment = lockPending(id, PaymentStatus.CANCELLED);
@@ -465,7 +485,7 @@ public class PaymentService implements com.myhourly.jewellery.billing.service.In
         return payment;
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public void failGatewayPayment(Long id) {
         Payment payment = lockPending(id, PaymentStatus.FAILED);
         if (!payment.isGatewayManaged()) throw new BusinessValidationException("Not a gateway payment");
