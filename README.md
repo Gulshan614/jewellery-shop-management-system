@@ -51,6 +51,17 @@ The application follows a modular monolithic architecture. All business modules 
 4. Run database migrations.
 5. Build and test the application with `mvn clean verify`.
 6. Start the application using `mvn spring-boot:run`.
+
+## API documentation
+
+While the application runs, Swagger UI lists every endpoint with its request and response fields:
+
+- Swagger UI: `http://localhost:8080/swagger-ui.html`
+- OpenAPI JSON: `http://localhost:8080/v3/api-docs`
+
+To try secured endpoints, call `POST /api/auth/login`, click **Authorize** and paste the `accessToken`.
+Endpoints behind feature switches (personal UPI, payment desk) appear only when those switches are on.
+Set `SWAGGER_ENABLED=false` in production to turn both pages off.
 ```
 ## Project Structure
 jewellery-shop-management/
