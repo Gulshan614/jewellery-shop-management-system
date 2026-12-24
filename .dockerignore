@@ -1,0 +1,14 @@
+target/
+.git/
+.github/
+.idea/
+.vscode/
+.settings/
+.classpath
+.project
+*.iml
+docs/
+postman/
+deploy/
+scripts/
+*.md

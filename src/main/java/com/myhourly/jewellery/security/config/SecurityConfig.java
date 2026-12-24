@@ -109,10 +109,12 @@ public class SecurityConfig {
 
         CorsConfiguration configuration = new CorsConfiguration();
 
-        // Allowed frontend origin
-        configuration.setAllowedOrigins(
+        // Allowed frontend origins (comma-separated). Exact URLs or patterns, for example
+        // https://my-app.vercel.app or https://*.vercel.app for every Vercel preview deployment.
+        configuration.setAllowedOriginPatterns(
                 Arrays.stream(allowedOrigins.split(","))
                         .map(String::trim)
+                        .filter(origin -> !origin.isEmpty())
                         .toList()
         );
 
