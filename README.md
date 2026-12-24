@@ -62,6 +62,24 @@ While the application runs, Swagger UI lists every endpoint with its request and
 To try secured endpoints, call `POST /api/auth/login`, click **Authorize** and paste the `accessToken`.
 Endpoints behind feature switches (personal UPI, payment desk) appear only when those switches are on.
 Set `SWAGGER_ENABLED=false` in production to turn both pages off.
+
+## Run with Docker
+
+The whole backend (app, MySQL and Kafka) runs with one command. You only need Docker Desktop:
+
+```
+docker compose up --build      # start; the first build takes a few minutes
+docker compose down -v         # stop and delete the local database
+```
+
+- App: `http://localhost:8080`, Swagger: `http://localhost:8080/swagger-ui.html`
+- Local login: `admin@local.test` / `Local-Admin-Pass-2026` (test values from `docker-compose.yml`; never use them on a real server)
+
+The root `Dockerfile` builds the jar from source, so cloud platforms such as Railway or Render can build straight from GitHub.
+On a platform, set the same environment variables as for a local run (`DB_URL`, `DB_USERNAME`, `DB_PASSWORD`,
+`DB_DRIVER_CLASS_NAME`, `JWT_SECRET`, `JWT_EXPIRATION`, `CORS_ALLOWED_ORIGINS`, `KAFKA_BOOTSTRAP_SERVERS`,
+`INITIAL_ADMIN_*`). The app uses the platform's `PORT` (default 8080). `CORS_ALLOWED_ORIGINS` accepts patterns,
+for example `https://*.vercel.app`.
 ```
 ## Project Structure
 jewellery-shop-management/
