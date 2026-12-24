@@ -4,6 +4,8 @@ package com.myhourly.jewellery.notification.scheduler;
 import java.time.LocalDateTime;
 import java.util.List;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -22,6 +24,7 @@ import lombok.RequiredArgsConstructor;
 )
 public class NotificationRetryScheduler {
 
+    private static final Logger log = LoggerFactory.getLogger(NotificationRetryScheduler.class);
     private static final int MAX_ATTEMPTS = 3;
 
     private final NotificationRepository notificationRepository;
@@ -58,9 +61,7 @@ public class NotificationRetryScheduler {
             notification.setLastError(null);
             notification.setNextAttemptAt(null);
 
-            System.out.println(
-                "Email sent for notification " + notification.getId()
-            );
+            log.info("Email sent for notification {}", notification.getId());
 
         } catch (Exception e) {
 
@@ -79,10 +80,7 @@ public class NotificationRetryScheduler {
                 notification.setStatus("FAILED");
                 notification.setNextAttemptAt(null);
 
-                System.err.println(
-                    "Email delivery permanently failed for notification "
-                    + notification.getId()
-                );
+                log.error("Email delivery permanently failed for notification {} after {} attempts", notification.getId(), notification.getAttemptCount());
 
             } else {
 
@@ -97,10 +95,7 @@ public class NotificationRetryScheduler {
                     LocalDateTime.now().plusSeconds(delaySeconds)
                 );
 
-                System.err.println(
-                    "Email failed; retry scheduled for notification "
-                    + notification.getId()
-                );
+                log.warn("Email failed; retry scheduled for notification {}", notification.getId());
             }
         }
 
