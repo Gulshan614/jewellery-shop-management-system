@@ -1,0 +1,16 @@
+$kind: http-request
+name: "Reject second active invoice"
+order: 8500
+method: POST
+url: "{{base_url}}/api/billing/invoices"
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {"orderId": {{order_id}}}
+scripts:
+  - type: afterResponse
+    language: text/javascript
+    code: |-
+      pm.test("HTTP 409", () => pm.response.to.have.status(409));

@@ -1,0 +1,263 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<title>UPI checkout · Personal transfer</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f5f4;color:#192e38;font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}main{width:min(920px,92%);margin:6vh auto}header,.row{display:flex;align-items:center;justify-content:space-between;gap:10px}header{margin:0 0 22px}b.brand{display:flex;align-items:center;gap:11px;letter-spacing:-.4px;font-size:19px}svg{vertical-align:middle}small{color:#566971;font-size:14px}.tag{padding:6px 12px;background:#fff1d5;color:#824009;border:1px solid #f6d79e;border-radius:30px;font-size:13px;font-weight:600}
+article{display:grid;grid-template-columns:1.1fr 1fr;background:white;border-radius:22px;overflow:hidden;box-shadow:0 15px 45px #153a4610;border:1px solid #dbe4e1}section,aside{padding:clamp(22px,4vw,42px)}aside{background:#103b3d;color:white;display:flex;flex-direction:column;text-align:center;align-items:center;justify-content:center}h1{font-size:44px;margin:2px 0 18px;letter-spacing:-1.8px;line-height:1.2}h2{font-size:21px;margin:0 0 6px;letter-spacing:-.5px}p{margin:6px 0 16px}label{display:block;font-size:14px;font-weight:600;margin:15px 0 6px}input,button{width:100%;font:inherit;border:1px solid #bbc9c8;border-radius:10px;padding:12px 14px;min-height:48px}input:focus-visible,button:focus-visible{outline:3px solid #51cdb0;outline-offset:2px}button{cursor:pointer;background:#087463;color:white;border:none;font-weight:600;margin-top:20px}button:hover{background:#06584b}button[type=reset]{color:#40615e;background:none;padding:5px 0;min-height:auto;margin:7px 0 0;font-size:14px}hr{border:none;border-top:1px solid #e6edec;margin-bottom:22px}.cap{font-size:12px;font-weight:700;letter-spacing:1.6px;color:#516761}#box{width:min(270px,100%);aspect-ratio:1;display:grid;place-items:center;margin:18px auto;border-radius:16px;border:1px dashed #69958e;background:#194648}#box.ready{background:white;border:0}canvas{width:100%;image-rendering:pixelated;border-radius:12px}aside p{color:#d0e7e2;font-size:15px;max-width:310px;margin:0;overflow-wrap:anywhere}#payee{font-weight:600;color:#b3f6df;margin-bottom:6px}#error{font-size:14px;color:#ab321c}footer{font-size:14px;margin-top:20px;color:#455a60}footer p{margin:6px 0} [hidden]{display:none!important}@media(max-width:700px){article{grid-template-columns:1fr}main{margin:22px auto}b.brand{font-size:16px}.tag{font-size:11px}h1{font-size:36px}}
+#banner,#admin{background:white;border:1px solid #dbe4e1;border-radius:18px;padding:22px;margin-bottom:15px}
+#banner{font-weight:600;overflow-wrap:anywhere}#banner.ok{color:#075942;background:#dbf6e9;font-size:26px}
+#admin{max-width:520px;margin:auto}#admin input[type=checkbox]{width:18px;min-height:18px;vertical-align:middle}
+a{color:#096453;font-weight:600}#notice{color:#9b310d;overflow-wrap:anywhere}#cancel{background:#fff;color:#953316;border:1px solid #daa28c}
+#scan{text-align:center;padding:14px;background:#eef8f5;border-radius:16px}
+#shopQr{max-width:245px}#receiver{overflow-wrap:anywhere}details{margin-top:18px}
+#next,#reloadStatus,#exit{background:#eaf3f1;color:#17564a}#balance{font-weight:600}
+</style></head><body><main>
+<header><b class="brand"><svg width="34" height="34" viewBox="0 0 34 34" aria-hidden="true"><rect width="34" height="34" rx="10" fill="#087463"/><path d="M9 11h16l-8 13z M9 11l4-4h8l4 4m-12 0 4 13 4-13" fill="none" stroke="white" stroke-width="1.6"/></svg>UPI checkout</b><span class="tag">Real money · Personal transfer</span></header>
+<div id="banner" role="status">Checking JMS payment status…</div>
+<div id="admin" hidden>
+<h2>UPI counter</h2>
+<form id="login">
+<label for="email">JMS admin email</label><input type="email" id="email" required autocomplete="username">
+<label for="password">JMS password</label><input id="password" type="password" required autocomplete="current-password">
+<button>Sign in</button></form>
+<div id="desk" hidden>
+<form id="setup" hidden>
+<h2>Set up the shop once</h2>
+<label for="vpa">Shop receiving UPI ID</label><input id="vpa" maxlength="255" required autocomplete="off" autocapitalize="none">
+<label for="repeat">Repeat the verified UPI ID</label><input id="repeat" required autocomplete="off">
+<small>Check the account in your bank app first. The receiver cannot be changed at checkout.</small>
+<button>Save shop UPI ID</button></form>
+<div id="choose" hidden>
+<form id="start"><label for="order">Order ID</label><input id="order" type="number" min="1" required>
+<button>Collect by UPI</button></form>
+<details><summary>Recover a previous payment</summary>
+<form id="recover"><label for="pid">Payment ID</label><input id="pid" type="number" min="1" required>
+<button>Review payment</button></form></details></div>
+<div id="detail" hidden>
+<p id="summary" role="status"></p><p id="balance"></p>
+<div id="scan" hidden><canvas id="shopQr" aria-label="Scan to enter amount"></canvas>
+<p id="receiver"></p><a id="link" target="_blank" rel="noopener noreferrer">Customer display ↗</a></div>
+<form id="receipt" autocomplete="off" hidden>
+<label for="amount">Actual credit in receiving bank (₹)</label>
+<input type="number" id="amount" inputmode="decimal" min="0.01" step="0.01" required>
+<label for="rrn">12-digit UPI reference from receiving bank</label>
+<input id="rrn" inputmode="numeric" maxlength="12" pattern="[0-9]{12}" required>
+<small>By clicking Payment Received, I confirm I matched this bank credit, payer and reference to this bill.</small>
+<button>Payment Received</button>
+<button type="button" id="cancel">Cancel unpaid checkout</button></form>
+<button type="button" id="more" hidden>Collect remaining balance</button>
+<button type="button" id="next">Another order</button>
+<button id="reloadStatus" type="button">Refresh JMS status</button></div>
+<button id="exit">Sign out</button>
+</div><p id="notice" role="alert"></p></div>
+<aside id="checkout" hidden><h2>Scan to pay</h2><div id="box" class="ready"><canvas id="qr" aria-label="UPI QR without a fixed amount"></canvas></div>
+<p id="payee"></p><p>Enter the agreed amount in your UPI app. Pay only once.</p></aside>
+<footer>Check the bank-verified recipient before paying. Never enter your UPI PIN here. A screenshot is not proof of credit.</footer></main>
+<script src="/personal-qr.js"></script>
+<script>
+const el=id=>document.getElementById(id);
+const money=n=>'₹'+Number(n).toFixed(2);
+function paymentUri(id){
+ if(!/^[A-Za-z0-9][A-Za-z0-9._-]*@[A-Za-z0-9][A-Za-z0-9.-]*$/.test(id))throw Error('Invalid shop UPI ID');
+ return 'upi://pay?pa='+encodeURIComponent(id)+'&pn='+encodeURIComponent(id)+'&cu=INR';
+}
+function showQr(id,canvas,label){
+ if(label.textContent===id)return;
+ const code=qrcode(0,'M');
+ code.addData(paymentUri(id),'Byte');code.make();draw(code,canvas);
+ label.textContent=id;
+}
+function draw(code,canvas){
+ const n=code.getModuleCount(),s=10;
+ canvas.width=canvas.height=(n+8)*s;
+ const ctx=canvas.getContext('2d');
+ ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.fillStyle='#000';
+ for(let y=0;y<n;y++)for(let x=0;x<n;x++)if(code.isDark(y,x))ctx.fillRect((x+4)*s,(y+4)*s,s,s);
+}
+const root='/api/personal-upi/', token=location.hash.slice(1), banner=el('banner');
+const admin=!token || token.startsWith('admin') || token.startsWith('order/');
+let jwt='', session=null;
+const demo=location.hostname==='127.0.0.1' && location.port==='8082';
+if(demo)el('banner').before(Object.assign(document.createElement('p'),{textContent:'Local JMS demo · Temporary records · Real UPI money'}));
+async function api(path, body, auth=false){
+ const response=await fetch(path,{method:body?'POST':'GET',cache:'no-store',credentials:'omit',
+   headers:{'Content-Type':'application/json',...(auth?{Authorization:'Bearer '+jwt}:{})},
+   body:body?JSON.stringify(body):undefined});
+ const result=await response.json().catch(()=>null);
+ if(response.status===401 && auth){
+  jwt='';session=null;watchVersion++;clearTimeout(statusTimer);
+  el('desk').hidden=true;el('detail').hidden=true;el('receipt').reset();
+  el('login').hidden=false;
+  banner.textContent='Session expired. Sign in to check the saved status before retrying.';
+ }
+ if(!response.ok)throw Error(response.status===401?'Sign in again with your JMS admin account.':
+   response.status===403?'Only an ADMIN can verify payments.':result?.message||'Request failed. Check the payment before trying again.');
+ return result;
+}
+async function poll(){
+ try{
+  const state=await api(root+'status',{token});
+  if(state.status!=='PENDING'){
+   el('checkout').hidden=true;
+   banner.classList.toggle('ok',state.status==='COMPLETED');
+   banner.textContent=state.status==='COMPLETED'?'Payment Successful · '+money(state.amount)+' received · Admin verified':
+    'Payment '+state.status.toLowerCase().replaceAll('_',' ')+'. Do not pay again.';
+   return;
+  }
+  showQr(state.receiver,el('qr'),el('payee'));
+  banner.textContent='Waiting for verification. If already paid, do not pay again.';
+  el('checkout').hidden=false;
+ }catch(e){
+  el('checkout').hidden=true;
+  banner.textContent='Unable to check status. Do not pay again. Retrying…';
+ }
+ setTimeout(poll,2500);
+}
+function handle(id, action){
+ el(id).onsubmit=async event=>{
+  event.preventDefault();
+  const button=el(id).querySelector('button');
+  if(button.disabled)return;
+  button.disabled=true;el('notice').textContent='';
+  try{await action()}catch(e){el('notice').textContent=e.message}
+  finally{button.disabled=false}
+ };
+}
+let statusTimer,readVersion=0,watchVersion=0;
+function hidePayment(){
+ el('scan').hidden=el('receipt').hidden=el('more').hidden=true;
+}
+async function refreshStatus(){
+ const current=session;
+ if(!current)return;
+ const version=++readVersion;
+ clearTimeout(statusTimer);
+ try{
+  const [payment,bill]=await Promise.all([
+   api(root+'status',{token:current.token}),
+   api(root+'balance/'+current.invoiceId,null,true)
+  ]);
+  if(current!==session || version!==readVersion)return;
+  const pending=payment.status==='PENDING', paid=payment.status==='COMPLETED';
+  el('summary').textContent='Order #'+bill.orderId+' · Invoice #'+current.invoiceId+' · Payment #'+current.paymentId+' · '+payment.status;
+  el('balance').textContent='Total '+money(bill.total)+' · Net received '+money(bill.received)+' · Due '+money(bill.due);
+  if(pending){
+   showQr(payment.receiver,el('shopQr'),el('receiver'));
+   el('amount').max=Number(payment.amount).toFixed(2);
+  }else el('receipt').reset();
+  el('scan').hidden=el('receipt').hidden=!pending;
+  el('more').hidden=!paid || Number(bill.due)<=0;
+  el('more').onclick=()=>collect(bill.orderId).catch(report);
+  banner.classList.toggle('ok',paid);
+  banner.textContent=paid?money(payment.amount)+' received · '+(Number(bill.due)>0?'Partially paid':'Invoice paid'):
+    pending?'Check the receiving bank before confirming.':'Payment '+payment.status;
+  if(pending)statusTimer=setTimeout(refreshStatus,5000);
+ }catch(e){
+  if(current!==session || version!==readVersion)return;
+  hidePayment();
+  banner.textContent='Status unavailable. Do not pay again. Refresh when connected.';
+  report(e);
+ }
+}
+function report(e){el('notice').textContent=e.message}
+el('reloadStatus').onclick=refreshStatus;
+window.addEventListener('focus',()=>{if(admin && session)refreshStatus()});
+async function review(s){
+ clearTimeout(statusTimer);
+ session=s;
+ history.replaceState(null,'','#admin/'+s.paymentId);
+ hidePayment();el('receipt').reset();
+ el('summary').textContent='Reading saved status…';el('balance').textContent='';
+ el('link').href='/personal-upi.html#'+s.token;
+ el('detail').hidden=false;
+ el('choose').hidden=true;
+ await refreshStatus();
+}
+function choose(){
+ clearTimeout(statusTimer);watchVersion++;session=null;
+ history.replaceState(null,'','#admin');
+ el('choose').hidden=false;el('detail').hidden=true;
+ el('notice').textContent='';el('start').reset();el('receipt').reset();
+ banner.classList.toggle('ok',false);
+ banner.textContent='Select an order. The QR opens when its invoice is ready.';
+}
+el('next').onclick=choose;
+async function collect(orderId){
+ if(!Number.isSafeInteger(orderId)||orderId<=0)throw Error('Check the order ID.');
+ const watch=++watchVersion;
+ el('choose').hidden=true;el('detail').hidden=false;
+ hidePayment();el('notice').textContent='';
+ el('balance').textContent='';el('summary').textContent='Order #'+orderId;
+ session=null;clearTimeout(statusTimer);
+ const requestId=crypto.randomUUID();
+ try{
+  while(watch===watchVersion){
+   const bills=await api('/api/billing/invoices?orderId='+orderId,null,true);
+   if(watch!==watchVersion)return;
+   if(bills.some(i=>i.status==='PAID'))throw Error('Invoice already paid.');
+   if(bills.some(i=>i.status==='GENERATED'))break;
+   banner.textContent='Waiting for the invoice for order #'+orderId+'…';
+   await new Promise(resolve=>setTimeout(resolve,3000));
+  }
+  if(watch!==watchVersion)return;
+  el('next').disabled=true;
+  const s=await api(root+'start',{orderId,requestId},true);
+  if(watch===watchVersion)await review(s);
+ }catch(e){if(jwt && watch===watchVersion)choose();throw e}
+ finally{el('next').disabled=false}
+}
+async function enter(){
+ el('setup').hidden=true;
+ const [mode,id]=location.hash.slice(1).split('/');
+ if(id && /^\d+$/.test(id)){
+  if(mode==='order')return collect(Number(id));
+  return review(await api(root+id,null,true));
+ }
+ choose();
+}
+handle('login',async()=>{
+ try{
+  jwt=(await api('/api/auth/login',{email:el('email').value.trim(),password:el('password').value})).accessToken;
+ }finally{el('password').value=''}
+ const config=await api(root+'receiver',null,true);
+ el('login').hidden=true;el('desk').hidden=false;
+ if(!config.upi){el('setup').hidden=false;banner.textContent='One-time shop setup';return}
+ await enter();
+});
+handle('setup',async()=>{
+ const upi=el('vpa').value.trim();
+ paymentUri(upi);
+ if(upi!==el('repeat').value.trim())throw Error('UPI IDs do not match.');
+ await api(root+'receiver',{upi},true);
+ el('setup').reset();await enter();
+});
+handle('start',()=>collect(Number(el('order').value)));
+handle('recover',async()=>review(await api(root+Number(el('pid').value),null,true)));
+handle('receipt',async()=>{
+ const current=session;
+ const reference=el('rrn').value.trim(),amount=el('amount').value;
+ if(!current || !/^[0-9]{12}$/.test(reference) || !/^\d+(\.\d{1,2})?$/.test(amount) || Number(amount)<=0)
+  throw Error('Enter the credited amount and 12-digit reference.');
+ el('next').disabled=el('cancel').disabled=true;
+ try{
+  await api(root+'verify',{token:current.token,reference,amount,creditChecked:true},true);
+ }finally{
+  if(session===current)await refreshStatus();
+  el('next').disabled=el('cancel').disabled=false;
+ }
+});
+el('cancel').onclick=async()=>{
+ if(!confirm('Cancel only if no credit arrived and the payer has stopped. Cancel checkout?'))return;
+ try{await api(root+'cancel',{token:session.token,noCreditChecked:true},true);await refreshStatus()}
+ catch(e){report(e)}
+};
+el('exit').onclick=async()=>{
+ try{await api('/api/auth/logout',{},true)}finally{jwt='';location.reload()}
+};
+window.addEventListener('hashchange',()=>location.reload());
+if(admin){
+ el('admin').hidden=false;
+ banner.textContent='Manual verification · Sign in with JMS. Never enter a UPI PIN.';
+}else poll();
+</script></body></html>

@@ -1,0 +1,19 @@
+$kind: http-request
+name: "Admin partial refund of paid order"
+order: 24000
+method: POST
+url: "{{base_url}}/api/payments/{{second_payment_id}}/refund"
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "amount": 58.75,
+      "reason": "Verification partial return"
+    }
+scripts:
+  - type: afterResponse
+    language: text/javascript
+    code: |-
+      pm.test("HTTP 200", () => pm.response.to.have.status(200));

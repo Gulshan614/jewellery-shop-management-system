@@ -4,6 +4,7 @@ import com.myhourly.jewellery.security.exception.CustomAccessDeniedHandler;
 import com.myhourly.jewellery.security.exception.CustomAuthenticationEntryPoint;
 import com.myhourly.jewellery.security.jwt.JwtAuthenticationFilter;
 import com.myhourly.jewellery.security.service.CustomUserDetailsService;
+import jakarta.servlet.DispatcherType;
 import lombok.RequiredArgsConstructor;
 
 import org.springframework.beans.factory.annotation.Value;
@@ -83,8 +84,12 @@ public class SecurityConfig {
                 .authenticationProvider(authenticationProvider)
 
                 .authorizeHttpRequests(auth -> auth
+                        .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/personal-upi.html", "/personal-qr.js", "/gateway.html").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/personal-upi/status").permitAll()
                         .requestMatchers("/api/auth/login").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/payment-gateway/sandbox/webhook", "/api/payment-gateway/live/webhook").permitAll()
                         .anyRequest().authenticated())
                 .addFilterBefore(
                         jwtAuthenticationFilter,

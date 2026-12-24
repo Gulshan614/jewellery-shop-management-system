@@ -1,0 +1,7 @@
+FROM eclipse-temurin:21-jre@sha256:29a28010cbba870b62ada5c495c258393aef8476c9ba886059de4901024bbd6b
+WORKDIR /app
+COPY --chown=10001:10001 *.jar /app/jms.jar
+USER 10001:10001
+ENV SPRING_JPA_HIBERNATE_DDL_AUTO=validate PAYMENT_GATEWAY_ENABLED=false PAYMENT_PERSONAL_UPI_ENABLED=false
+EXPOSE 8080
+ENTRYPOINT ["java","-XX:MaxRAMPercentage=70.0","-jar","/app/jms.jar"]

@@ -1,0 +1,19 @@
+$kind: http-request
+name: "Reject refund exceeding remaining amount"
+order: 27000
+method: POST
+url: "{{base_url}}/api/payments/{{second_payment_id}}/refund"
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "amount": 758.75,
+      "reason": "Verification remaining return"
+    }
+scripts:
+  - type: afterResponse
+    language: text/javascript
+    code: |-
+      pm.test("HTTP 400", () => pm.response.to.have.status(400));
