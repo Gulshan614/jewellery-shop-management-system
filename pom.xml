@@ -40,6 +40,14 @@
             <artifactId>spring-boot-starter-validation</artifactId>
         </dependency>
 
+        <!-- API documentation: Swagger UI at /swagger-ui.html, OpenAPI JSON at /v3/api-docs.
+             springdoc 3.1.x matches Spring Boot 4.1. -->
+        <dependency>
+            <groupId>org.springdoc</groupId>
+            <artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
+            <version>3.1.1</version>
+        </dependency>
+
         <!-- Spring WebMVC -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
