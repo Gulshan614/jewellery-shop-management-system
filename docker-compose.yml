@@ -1,0 +1,68 @@
+# Runs the whole backend locally the same way it runs on Railway:
+# the app built from ./Dockerfile, plus MySQL and Kafka.
+#
+#   docker compose up --build        start (first build takes a few minutes)
+#   docker compose down              stop
+#   docker compose down -v           stop and delete the database
+#
+# App:      http://localhost:8080
+# Swagger:  http://localhost:8080/swagger-ui.html
+# Login:    admin@local.test / Local-Admin-Pass-2026  (local test values only)
+# Change the values below if you like; never use them on a real server.
+
+services:
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: local-root-pass
+      MYSQL_DATABASE: jewellery_shop
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-plocal-root-pass"]
+      interval: 5s
+      retries: 30
+
+  kafka:
+    image: apache/kafka:3.9.0
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+      KAFKA_HEAP_OPTS: -Xmx384m -Xms384m
+
+  backend:
+    build: .
+    depends_on:
+      mysql:
+        condition: service_healthy
+      kafka:
+        condition: service_started
+    ports:
+      - "8080:8080"
+    environment:
+      PORT: 8080
+      DB_URL: jdbc:mysql://mysql:3306/jewellery_shop
+      DB_USERNAME: root
+      DB_PASSWORD: local-root-pass
+      DB_DRIVER_CLASS_NAME: com.mysql.cj.jdbc.Driver
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      JWT_SECRET: bG9jYWwtZG9ja2VyLWNvbXBvc2Utb25seS1qd3Qta2V5LTAxMjM0NTY3ODlhYmM=
+      JWT_EXPIRATION: 3600000
+      CORS_ALLOWED_ORIGINS: http://localhost:3000,https://*.vercel.app
+      INITIAL_ADMIN_NAME: Admin
+      INITIAL_ADMIN_EMAIL: admin@local.test
+      INITIAL_ADMIN_PASSWORD: Local-Admin-Pass-2026
+      NOTIFICATION_LOW_STOCK_RECIPIENT: stock@local.test
+      SWAGGER_ENABLED: "true"
+
+volumes:
+  mysql-data:
